@@ -50,7 +50,7 @@ function put(table,k,patch){const [o,c]=KEYS[table],id=table==='goals'?k:me.user
  say('Saving…');clearTimeout(flushT);flushT=setTimeout(flush,700)}
 async function flush(){if(flushing||!ses||!Object.keys(Q).length)return;flushing=true;clearTimeout(flushT);let bad=0,off=false
  for(const q of Object.keys(Q)){const it=Q[q];if(!it)continue;epoch++
-  try{await rest(`/rest/v1/${it.table}?on_conflict=${KEYS[it.table].join()}`,{method:'POST',body:JSON.stringify(it.body),headers:{Prefer:'resolution=merge-duplicates,return=minimal'}});if(Q[q]===it)delete Q[q];epoch++}
+  try{if(it.table==='add'){await rest('/rest/v1/rpc/goal_add',{method:'POST',body:JSON.stringify(it.body)});if(!ses){flushing=false;return}delete Q[q];applied(it.body);epoch++;continue}await rest(`/rest/v1/${it.table}?on_conflict=${KEYS[it.table].join()}`,{method:'POST',body:JSON.stringify(it.body),headers:{Prefer:'resolution=merge-duplicates,return=minimal'}});if(Q[q]===it)delete Q[q];epoch++}
   catch(e){if(!ses){flushing=false;return}if(e.status&&e.status<500&&e.status!==401&&e.status!==429)bad++;else{off=true;break}}}
  flushing=false;if(!ses)return;keepLocal();const left=Object.keys(Q).length
  if(!left)say('Saved');else if(off){say(navigator.onLine?'Will retry':'Offline, will sync later');flushT=setTimeout(flush,15000)}else if(bad===left){say('Not saved');msg('One change couldn’t be saved. It’s still on this phone, and will be tried again.',1);flushT=setTimeout(flush,60000)}else flushT=setTimeout(flush,100)}
@@ -59,7 +59,7 @@ async function pull(){if(!ses)return;if(pulling){again=true;return}pulling=true
  try{for(let tries=0;tries<4;tries++){again=false;const e0=epoch,T=['members','special_days','days','months','settings','private_notes','love_notes','songs','goals','reaches','hands'],R=await Promise.all(T.map(async t=>(await rest(`/rest/v1/${t}?select=*`)).json()))
    if(!ses)return;if(epoch!==e0){await new Promise(r=>setTimeout(r,900));continue}
    const n=blank();n.members=R[0];for(const x of R[T.indexOf('reaches')])n.reaches[x.owner]=x;n.hands=R[T.indexOf('hands')][0]||{};for(const s of R[1])n.special[s.date]=s;for(const t of T.slice(2).filter(t=>KEYS[t]))for(const x of R[T.indexOf(t)]){const [o,c]=KEYS[t];if(c)(n[t][x[o]]??={})[x[c]]=x;else n[t][x[o]]=x}
-   for(const q of Object.values(Q)){const [o,c]=KEYS[q.table],b=q.body;if(c)(n[q.table][b[o]]??={})[b[c]]={...n[q.table][b[o]]?.[b[c]],...b};else n[q.table][b[o]]={...(n[q.table][b[o]]||(q.table==='goals'?D.goals[b.id]:null)),...b}}
+   for(const q of Object.values(Q)){if(q.table==='add')continue;const [o,c]=KEYS[q.table],b=q.body;if(c)(n[q.table][b[o]]??={})[b[c]]={...n[q.table][b[o]]?.[b[c]],...b};else n[q.table][b[o]]={...(n[q.table][b[o]]||(q.table==='goals'?D.goals[b.id]:null)),...b}}
    D=n;keepLocal();people();if(!Object.keys(Q).length)say('Synced');paint();if(!again)break}}
  catch(e){if(ses)say(navigator.onLine?'Can’t reach the calendar':'Offline');if(ses&&navigator.onLine&&!me)msg('Your calendar couldn’t be loaded. It’ll keep trying while this is open.',1)}
  finally{pulling=false}}
@@ -135,8 +135,8 @@ function head(){const {m,d}=cur,one=tab==='day'||tab==='month',L=S().l.split(' '
  document.querySelectorAll('nav [data-t]').forEach(b=>b.dataset.t===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))
  $('swap').querySelector('span').textContent=v?'Mine':'My '+pet()
  const fresh=(t,ok)=>Object.values(D[t][you?.user_id]||{}).filter(x=>ok(x)&&!x.seen&&!(tab==='day'&&x.date===iso(m,d))).map(x=>({date:x.date,song:t==='songs'}))
- const gl=you&&!v&&tab!=='month'?newCheers()[0]:null,n=you&&!v?[...fresh('love_notes',x=>x.body),...fresh('songs',x=>x.track_id)].sort((a,b)=>a.date<b.date?-1:1)[0]:null
- $('new').hidden=!n&&!gl;$('new').dataset.month='';if(!n&&gl){$('new').dataset.month=gl.g.month;$('new').textContent=`${cap(Pet())} cheered for your ${MON[gl.g.month-1]} goal. Tap to see.`}if(n){$('new').dataset.date=n.date;$('new').textContent=`New ${n.song?'song':'note'} from ${Pet()} on ${long(+n.date.slice(5,7)-1,+n.date.slice(8))}. Tap to open it.`}}
+ const gl=you&&!v?newCheers().find(x=>!(tab==='year'&&x.g.month===0)&&!(tab==='month'&&x.g.month===m+1)):null,n=you&&!v?[...fresh('love_notes',x=>x.body),...fresh('songs',x=>x.track_id)].sort((a,b)=>a.date<b.date?-1:1)[0]:null
+ $('new').hidden=!n&&!gl;$('new').dataset.month='';if(!n&&gl){$('new').dataset.month=gl.g.month;$('new').textContent=`${cap(Pet())} cheered for your ${gl.g.month?MON[gl.g.month-1]:'2027'} goal. Tap to see.`}if(n){$('new').dataset.date=n.date;$('new').textContent=`New ${n.song?'song':'note'} from ${Pet()} on ${long(+n.date.slice(5,7)-1,+n.date.slice(8))}. Tap to open it.`}}
 function pDay(){const k=iso(cur.m,cur.d),x=day(cur.m,cur.d),n=names(),v=visiting(),col=S().col
  for(const b of $('moods').children){b.setAttribute('aria-pressed',x.mood===+b.textContent);b.disabled=v}
  $('didh').textContent=v?'What '+who.name+' did':'What I did';$('ren').hidden=v;if(v)$('names').hidden=true
@@ -158,9 +158,9 @@ function pMonth(){const m=cur.m,t=today(),col=S().col,nm=names();let h=WD.map(w=
  for(let i=0;i<n;i++){const d=i-off+1;if(d<1||d>len(m)){h+='<div class="d e"></div>';continue}
   const x=day(m,d),sp=special(m,d),on=col.map((_,j)=>x.c?.[j]?nm[j]:'').filter(Boolean)
   h+=`<button class="d${sp?' love':''}${x.mood?' is':''}${t&&t.m===m&&t.d===d?' today':''}" data-d="${d}" aria-label="${esc(d+' '+MON[m]+(sp?', '+sp.title:'')+(x.mood?', mood '+x.mood:'')+(on.length?', '+on.join(', '):''))}"><span class="t">${sp?use('love'):d}<span class="m">${+x.mood||''}</span></span>${songOn(me.user_id,iso(m,d))||songOn(theirs(),iso(m,d))?`<span class="mn">${NOTE}</span>`:''}<span class="dots">${col.map((c,j)=>`<i style="--c:${c}"${x.c?.[j]?' class="on"':''}></i>`).join('')}</span></button>`}
- $('cal').innerHTML=h;for(const k in F){fill($(F[k]),mon(m)[k]);$(F[k]).disabled=visiting()}$('mw').textContent=cap(Pet())+' can see this page, except locked goals.';monthGoals();monthSongs()}
+ $('cal').innerHTML=h;for(const k in F){fill($(F[k]),mon(m)[k]);$(F[k]).disabled=visiting()}$('mw').textContent=cap(Pet())+' can see this page, except locked goals.';redraw();monthSongs()}
 function pYear(){const t=today(),R=S().r.split(' ');$('yr').innerHTML=MON.map((n,m)=>`<button data-m="${m}" aria-label="Open ${n}"><h3 style="background:${hd(m)}">${n}${use(R[m])}</h3><div class="grid">${'<span class="x"></span>'.repeat(first(m))}${Array.from({length:len(m)},(_,i)=>{const v=+day(m,i+1).mood;return special(m,i+1)?`<span class="x">${use('love')}</span>`:`<span${t&&t.m===m&&t.d===i+1?' class="now"':''}${v?` style="background:${S().shade(v)}"`:''}></span>`}).join('')}</div></button>`).join('')
- $('key').innerHTML='Mood 1'+[1,3,5,7,10].map(v=>`<i style="background:${S().shade(v)}"></i>`).join('')+'10';repeats()}
+ $('key').innerHTML='Mood 1'+[1,3,5,7,10].map(v=>`<i style="background:${S().shade(v)}"></i>`).join('')+'10';redraw();repeats()}
 const HP='M50 84C18 62 8 46 14 30C20 14 41 14 50 32C59 14 80 14 86 30C92 46 82 62 50 84Z'
 function pTot(){const n=names(),all=[...Array(12).keys()],col=S().col,R=S().r.split(' '),v=visiting()
  $('sum').innerHTML=col.map((c,i)=>`<div><i style="--c:${c}"></i><b>${all.reduce((s,m)=>s+count(m,i),0)}</b>${esc(n[i])}</div>`).join('')+`<div><i class="h"><svg viewBox="8 12 84 76"><path d="${HP}" fill="#e0313f"/></svg></i><b>${avg(moods())||'–'}</b>Mood</div>`
@@ -222,19 +222,39 @@ $('repl').onclick=async e=>{const b=e.target.closest('[data-id]');if(!b||!ID.tes
 /* ---------- goals ---------- */
 const CH={love:['❤️','Love'],firework:['🎆','Firework'],cheer:['🎉','Cheer'],clap:['👏','Clap']}
 const goals=(kind,m,o)=>Object.values(D.goals).filter(g=>!g.deleted&&g.text&&g.kind===kind&&g.month===m+1&&(kind==='ours'||g.owner===o)).sort((a,b)=>a.pos-b.pos||(a.id<b.id?-1:1))
-const tally=l=>`${l.filter(g=>g.done).length} of ${l.length} done`
-const goalLine=m=>{const a=goals('mine',m,who.user_id),b=goals('ours',m),t=[a.length&&`${a.filter(g=>g.done).length} of ${a.length}`,b.length&&`${b.filter(g=>g.done).length} of ${b.length} together`].filter(Boolean).join(', ');return t?`<div class="s">Goals done<b>${t}</b></div>`:''}
+// counted goals: progress is either the days a linked circle was filled in, or taps on the + button
+const num=x=>Number.isFinite(+x)?+x:0,tidy=x=>Math.round(x*100)/100,linked=g=>g.kind==='mine'&&g.circle!=null
+const waiting=id=>Object.values(Q).reduce((s,q)=>q.table==='add'&&(q.body.p_goal===id||D.goals[q.body.p_goal]?.parent===id)?s+q.body.p_amount:s,0)
+const prog=g=>tidy(num(g.start)+(linked(g)?Object.entries(D.days[g.owner]||{}).filter(([k,x])=>(g.month===0||+k.slice(5,7)===g.month)&&x.c?.[g.circle]).length:Math.max(0,num(g.added)+waiting(g.id))))
+const isDone=g=>g.target?prog(g)>=num(g.target):!!g.done,short=n=>n>=10000?tidy(Math.floor(n/100)/10)+'k':String(n)
+const count_=l=>l.filter(isDone).length,tally=l=>`${count_(l)} of ${l.length} done`
+const goalLine=m=>{const a=goals('mine',m,who.user_id),b=goals('ours',m),t=[a.length&&`${count_(a)} of ${a.length}`,b.length&&`${count_(b)} of ${b.length} together`].filter(Boolean).join(', ');return t?`<div class="s">Goals done<b>${t}</b></div>`:''}
+const LIST={mine:['mine',()=>cur.m],ours:['ours',()=>cur.m],yrm:['mine',()=>-1],yro:['ours',()=>-1]}
+const colOf=(o,i)=>SIDE[D.members.find(x=>x.user_id===o)?.side||'pink'].col[i],circName=(o,i)=>D.settings[o]?.names?.[i]?.trim()||SIDE[D.members.find(x=>x.user_id===o)?.side||'pink'].def[i]
+function addTo(id,n){const g=D.goals[id];if(!g?.target||linked(g)||!n)return false;const was=new Set([g,D.goals[g.parent]].filter(x=>x&&isDone(x)).map(x=>x.id)),t=crypto.randomUUID()
+ Q['add|'+t]={table:'add',body:{p_id:t,p_goal:id,p_amount:n}};epoch++;keepLocal();say('Saving…');clearTimeout(flushT);flushT=setTimeout(flush,700)
+ const now=[g,D.goals[g.parent]].filter(x=>x&&isDone(x)&&!was.has(x.id));if(now.length)reached(now);return now.length>0}
+function applied(b){const g=D.goals[b.p_goal];for(const x of[g,D.goals[g?.parent]])if(x)x.added=Math.max(0,num(x.added)+b.p_amount)}
+function reached(l){bothSplash(l.some(g=>g.kind==='ours')?['pink','blue']:[mine(),mine()]);msg('Goal reached: '+l.map(g=>g.text).join(' and '))}
 const cheerSeen=()=>store.get('cheers-'+me.user_id)||[]
 const newCheers=()=>{const s=cheerSeen();return Object.values(D.goals).filter(g=>g.owner===me.user_id&&g.kind==='mine'&&!g.deleted).flatMap(g=>(g.cheers||[]).filter(c=>CH[c]&&!s.includes(g.id+c)).map(c=>({g,c})))}
 function addGoal(kind,text,m,x={}){const id=crypto.randomUUID(),l=goals(kind,m,me.user_id);D.goals[id]={id,owner:me.user_id,kind,month:m+1,text:'',done:false,locked:false,carried:false,deleted:false,cheers:[],pos:0};put('goals',id,{text,pos:(l.at(-1)?.pos||0)+1,...x})}
-function goalRow(g,v){const edit=g.kind==='ours'||!v,ch=g.kind==='mine'?(g.cheers||[]).filter(c=>CH[c]):[]
- return`<li data-id="${esc(g.id)}" class="${g.done?'done':''}"><button class="tick" role="checkbox" aria-checked="${!!g.done}" aria-label="${esc(g.text)}"${edit?'':' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5 9-11" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div><${edit?'button class="gt"':'span class="gt"'}><span>${esc(g.text)}</span>${g.locked?'<svg class="lk" viewBox="0 0 24 24" role="img" aria-label="Private"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>':''}</${edit?'button':'span'}>${g.kind==='ours'&&g.done&&g.done_by?`<small>Ticked by ${g.done_by===me.user_id?'me':esc(you?.name||'')}</small>`:''}${g.kind==='mine'&&v?`<span class="ch">${Object.entries(CH).map(([k,[e,n]])=>`<button data-c="${k}" aria-pressed="${ch.includes(k)}" aria-label="${n}" title="${n}">${e}</button>`).join('')}</span>`:ch.length?`<small class="got">${ch.map(c=>CH[c][0]).join(' ')} from ${esc(Pet())}</small>`:''}</div></li>`}
-function monthGoals(){const v=visiting(),m=cur.m,t=today()
- for(const k of['mine','ours']){const l=goals(k,m,who.user_id),edit=k==='ours'||!v
-  $('gh-'+k).textContent=k==='ours'?'Our goals':v?who.name+'’s goals':'My goals';$('gc-'+k).textContent=l.length?tally(l):'';$('gb-'+k).style.width=(l.length?l.filter(g=>g.done).length/l.length*100:0)+'%';$('gb-'+k).parentNode.hidden=!l.length
-  const s=l.map(g=>goalRow(g,v)).join('')||`<li class="none">${edit?k==='ours'?'Things to do together this month. You can both add and tick these.':'What would you like to do this month?':'No goals here yet.'}</li>`;if($('gl-'+k).dataset.s!==s){$('gl-'+k).dataset.s=s;$('gl-'+k).innerHTML=s}
-  $('gf-'+k).hidden=!edit;const old=edit&&t&&t.m===m&&m>0?goals(k,m-1,me.user_id).filter(g=>!g.done&&!g.carried):[];$('gv-'+k).hidden=!old.length;$('gv-'+k).textContent=`Bring over ${old.length} unfinished from ${MON[m-1]||''}?`}
- if(!v&&!document.hidden){const n=newCheers().filter(x=>x.g.month===m+1);if(n.length){store.set('cheers-'+me.user_id,[...cheerSeen(),...n.map(x=>x.g.id+x.c)]);setTimeout(()=>{const e=$('gl-mine').querySelector(`[data-id="${CSS.escape(n[0].g.id)}"]`);e?.scrollIntoView({block:'center',behavior:calm()?'auto':'smooth'});setTimeout(()=>n.slice(0,4).forEach((x,i)=>setTimeout(()=>{const q=($('gl-mine').querySelector(`[data-id="${CSS.escape(x.g.id)}"]`)||$('g-mine')).getBoundingClientRect();shower(x.c,q.left+q.width/2,q.top+q.height/2)},i*450)),450)},300)}}}
+const TICK='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5 9-11" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+function ring_(g,edit){const p=prog(g),t=num(g.target),d=p>=t,c=g.kind==='ours'?'url(#usgrad)':linked(g)?colOf(g.owner,g.circle):'var(--edge)',L=2*Math.PI*21,f=Math.min(1,p/t)
+ return`<button class="ring${d?' full':''}" data-a="amount" aria-label="${esc(g.text)}: ${p} of ${tidy(t)}${g.unit?' '+esc(g.unit):''}"${edit&&!linked(g)?'':' disabled'}><svg viewBox="0 0 50 50" aria-hidden="true"><circle cx="25" cy="25" r="21" fill="none" stroke="var(--sq)" stroke-width="6"/>${p>0?`<circle cx="25" cy="25" r="21" fill="none" stroke="${c}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(f*L).toFixed(1)} ${(L+1).toFixed(1)}" transform="rotate(-90 25 25)"/>`:''}</svg>${d?use('star'):`<b>${short(p)}</b>`}</button>`}
+function goalRow(g,v){const edit=g.kind==='ours'||!v,ch=g.kind==='mine'?(g.cheers||[]).filter(c=>CH[c]):[],cnt=!!g.target,d=isDone(g),up=D.goals[g.parent]
+ const info=cnt?`<small>${prog(g)} of ${tidy(num(g.target))}${g.unit?' '+esc(g.unit):''}${linked(g)?`, from ${v?'the ':'your '}${esc(circName(g.owner,g.circle))} circle`:up&&!up.deleted&&up.text?`, also counts towards ${esc(up.text)}`:''}</small>`:g.kind==='ours'&&g.done&&g.done_by?`<small>Ticked by ${g.done_by===me.user_id?'me':esc(you?.name||'')}</small>`:''
+ return`<li data-id="${esc(g.id)}" class="${d?'done':''}${cnt?' cnt':''}">${cnt?ring_(g,edit):`<button class="tick" role="checkbox" aria-checked="${!!g.done}" aria-label="${esc(g.text)}"${edit?'':' disabled'}>${TICK}</button>`}<div><${edit?'button class="gt"':'span class="gt"'}><span>${esc(g.text)}</span>${g.locked?'<svg class="lk" viewBox="0 0 24 24" role="img" aria-label="Private"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>':''}</${edit?'button':'span'}>${info}${g.kind==='mine'&&v?`<span class="ch">${Object.entries(CH).map(([k,[e,n]])=>`<button data-c="${k}" aria-pressed="${ch.includes(k)}" aria-label="${n}" title="${n}">${e}</button>`).join('')}</span>`:ch.length?`<small class="got">${ch.map(c=>CH[c][0]).join(' ')} from ${esc(Pet())}</small>`:''}</div>${cnt&&edit&&!linked(g)?`<span class="pm"><button data-a="minus" aria-label="Take one away"${prog(g)>num(g.start)?'':' disabled'}>−</button><button data-a="plus" aria-label="Add one">+</button></span>`:''}</li>`}
+const HINT={mine:'What would you like to do this month?',ours:'Things to do together this month. You can both add and tick these.',yrm:'What would you like 2027 to be about?',yro:'Big things to do together this year.'}
+function drawGoals(k){const [kind,mf]=LIST[k],v=visiting(),m=mf(),t=today(),l=goals(kind,m,who.user_id),edit=kind==='ours'||!v
+ $('gh-'+k).textContent=k==='yro'?'Our year':k==='yrm'?(v?who.name+'’s year':'My year'):k==='ours'?'Our goals':v?who.name+'’s goals':'My goals';$('gc-'+k).textContent=l.length?tally(l):'';$('gb-'+k).style.width=(l.length?count_(l)/l.length*100:0)+'%';$('gb-'+k).parentNode.hidden=!l.length
+ const s=l.map(g=>goalRow(g,v)).join('')||`<li class="none">${edit?HINT[k]:'No goals here yet.'}</li>`,el=$('gl-'+k);if(el.dataset.s!==s){el.dataset.s=s;el.innerHTML=s}
+ $('gf-'+k).hidden=!edit;const old=edit&&m>0&&t&&t.m===m?unfinished(kind,m):[];$('gv-'+k).hidden=!old.length;$('gv-'+k).textContent=`${old.length} unfinished from ${MON[m-1]||''}. Bring over?`
+ if(k==='mine'||k==='yrm')if(!v&&!document.hidden)cheersIn(k,m)}
+const unfinished=(kind,m)=>goals(kind,m-1,me.user_id).filter(g=>!isDone(g)&&!g.carried)
+function cheersIn(k,m){const n=newCheers().filter(x=>x.g.month===m+1);if(!n.length)return;store.set('cheers-'+me.user_id,[...cheerSeen(),...n.map(x=>x.g.id+x.c)]);const at=x=>$('gl-'+k).querySelector(`[data-id="${CSS.escape(x.g.id)}"]`)
+ setTimeout(()=>{at(n[0])?.scrollIntoView({block:'center',behavior:calm()?'auto':'smooth'});setTimeout(()=>n.slice(0,4).forEach((x,i)=>setTimeout(()=>{const q=(at(x)||$('g-'+k)).getBoundingClientRect();shower(x.c,q.left+q.width/2,q.top+q.height/2)},i*450)),450)},300)}
+const redraw=()=>{if(!me)return;if(tab==='month'){drawGoals('mine');drawGoals('ours')}else if(tab==='year'){drawGoals('yrm');drawGoals('yro')}}
 const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches||!Element.prototype.animate
 // reactions: fireworks burst outwards, everything else floats up
 function shower(c,x,y){if(calm())return;const fw=c==='firework',n=fw?26:14,box=document.createElement('div');box.className='fx';$('paint').before(box)
@@ -244,22 +264,52 @@ function shower(c,x,y){if(calm())return;const fw=c==='firework',n=fw?26:14,box=d
  setTimeout(()=>box.remove(),1900)}
 // a small splat of paint when a goal is ticked
 function splat(x,y,side){if(calm())return;const box=document.createElement('div');box.className='fx';box.innerHTML=drop(`<path d="${blob()}" fill="${SIDE[side].splat}"/>`,x,y);$('paint').before(box);const s=box.firstChild;s.animate([{transform:'scale(0)',opacity:.95},{transform:'scale(.42) rotate(20deg)',opacity:.95,offset:.5},{transform:'scale(.42) rotate(20deg)',opacity:0}],{duration:620,easing:'ease-out',fill:'both'}).finished.then(()=>box.remove(),()=>box.remove())}
-for(const k of['mine','ours']){
- $('gf-'+k).onsubmit=e=>{e.preventDefault();const t=$('gi-'+k).value.trim();if(!t||!me||(k==='mine'&&visiting()))return;addGoal(k,t,cur.m);$('gi-'+k).value='';monthGoals()}
- $('gv-'+k).onclick=async()=>{const m=cur.m,l=goals(k,m-1,me.user_id).filter(g=>!g.done&&!g.carried),a=await ask('Bring these over?',l.map(g=>'• '+g.text),[['Leave them','no'],['Bring over','yes',1]]);if(!a||!me)return;for(const g of l){if(!D.goals[g.id]||D.goals[g.id].carried)continue;if(a==='yes')addGoal(k,g.text,m,{locked:!!g.locked});put('goals',g.id,{carried:true})}monthGoals()}
- $('gl-'+k).onclick=async e=>{const li=e.target.closest('[data-id]'),b=e.target.closest('button');if(!li||!b||!me)return;const id=li.dataset.id,g=D.goals[id],v=visiting();if(!g)return
-  if(b.dataset.c){if(!v||k!=='mine')return;const c=b.dataset.c,was=g.cheers||[],on=!was.includes(c),to=on?[...was,c]:was.filter(x=>x!==c);D.goals[id]={...g,cheers:to};epoch++;const q=b.getBoundingClientRect();if(on)shower(c,q.left+q.width/2,q.top);monthGoals()
-   try{await rest('/rest/v1/rpc/cheer_goal',{method:'POST',body:JSON.stringify({p_id:id,p_cheers:to})});epoch++}catch(x){if(D.goals[id])D.goals[id].cheers=was;msg('That didn’t send. Try again when you’re online.');if(me&&tab==='month')monthGoals()}return}
-  if(k==='mine'&&v)return
-  if(b.classList.contains('tick')){const q=b.getBoundingClientRect(),d=!g.done;put('goals',id,{done:d});D.goals[id].done_by=d?me.user_id:null;if(d){const l=goals(k,cur.m,me.user_id);if(l.length>1&&l.every(x=>x.done))bothSplash(k==='ours'?['pink','blue']:[mine(),mine()]);else splat(q.left+q.width/2,q.top+q.height/2,mine())}return monthGoals()}
+const mk=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+const tickBox=(t,on)=>{const l=mk('label','chk'),i=mk('input');i.type='checkbox';i.checked=!!on;l.append(i,' '+t);l.box=i;return l}
+let uid=0
+// the "count it" options, shared by adding and editing
+function countFields(kind,month,g={}){const el=mk('div','cf'),on=tickBox('Count it',g.target),more=mk('div','more'),row=mk('div','two-f'),field=(t,i)=>{const l=mk('label','',t);l.append(i);return l}
+ const n=mk('input');n.type='number';n.inputMode='decimal';n.min='0.01';n.step='any';n.max='1000000';n.placeholder='12';n.value=g.target?tidy(num(g.target)):'';n.className='f-n'
+ const u=mk('input');u.maxLength=20;u.placeholder='times, km, pages';u.value=g.unit||'';u.autocomplete='off';u.className='f-u';row.append(field('How many?',n),field('Of what? (optional)',u));more.append(row)
+ let circ=linked({kind,...g})?g.circle:null,sel=null,pl=null
+ const pick_=()=>{chips?.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.i===String(circ??'')));if(pl)pl.hidden=circ!=null}
+ let chips=null;if(kind==='mine'){const w=mk('div');w.append(mk('b','','Link to a circle?'));chips=mk('div','chips');for(const i of['',0,1,2,3,4]){const b=mk('button','',i===''?'No':circName(me.user_id,i));b.type='button';b.dataset.i=i;if(i!==''){const d=mk('i');d.style.background=colOf(me.user_id,i);b.prepend(d)}b.onclick=()=>{circ=i===''?null:i;pick_()};chips.append(b)}w.append(chips,mk('small','','Each day you fill in that circle adds one.'));more.append(w)}
+ const ups=month>0?goals(kind,-1,me.user_id).filter(x=>x.target&&!linked(x)&&x.id!==g.id):[];if(ups.length){sel=mk('select');sel.className='f-p';sel.append(new Option('No yearly goal',''));for(const x of ups)sel.append(new Option(x.text,x.id));sel.value=ups.some(x=>x.id===g.parent)?g.parent:'';pl=field('Also count towards',sel);more.append(pl)}
+ const show=()=>{more.hidden=!on.box.checked};on.box.onchange=()=>{show();if(on.box.checked)n.focus()};show();pick_();el.append(on,more)
+ el.bad=()=>on.box.checked&&!(num(n.value)>0&&num(n.value)<=1e6);el.flag=()=>{n.focus();n.setAttribute('aria-invalid','true')};n.oninput=()=>n.removeAttribute('aria-invalid')
+ el.read=()=>on.box.checked?{target:tidy(num(n.value)),unit:u.value.trim()||null,circle:circ,parent:circ==null&&sel?.value||null}:{target:null,unit:null,circle:null,parent:null};return el}
+const askAmount=async g=>{const i=mk('input','f-a');i.type='number';i.inputMode='decimal';i.step='any';i.min='0';i.setAttribute('aria-label','Amount');const u=mk('p','',`${prog(g)} of ${tidy(num(g.target))}${g.unit?' '+g.unit:''} so far. How much would you like to add?`);i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('dr').querySelector('.main').click()}}
+ const r=await ask(g.text,[u,i],[['Cancel',''],['Take away','sub'],['Add','add',1]]),n=tidy(Math.abs(num(i.value)));if(!r||!me||!n||n>1e6)return;addTo(g.id,r==='sub'?-Math.min(n,prog(g)-num(g.start)):n);redraw()}
+for(const k in LIST){const [kind,mf]=LIST[k];let opts=null
+ const fresh_=()=>{if(!opts||!me)return;opts=null;$('go-'+k).replaceChildren()},open_=()=>{if(opts||!me)return;opts=countFields(kind,mf()+1);opts.m=mf();$('go-'+k).replaceChildren(opts)}
+ $('gi-'+k).onfocus=()=>{if(opts&&(opts.m!==mf()||!opts.querySelector('input').checked))fresh_();open_()}
+ $('gf-'+k).onsubmit=e=>{e.preventDefault();const t=$('gi-'+k).value.trim();if(!me||(kind==='mine'&&visiting()))return;if(!t)return $('gi-'+k).focus();if(opts?.bad())return opts.flag();const x=opts?.read();addGoal(kind,t,mf(),x?.target?x:{});$('gi-'+k).value='';fresh_();if(document.activeElement===$('gi-'+k))open_();redraw()}
+ $('gv-'+k).onclick=()=>moveOver(kind,mf())
+ let holdP,held_=false;const stop=()=>clearTimeout(holdP)
+ $('gl-'+k).addEventListener('pointerdown',e=>{held_=false;const b=e.target.closest('[data-a=plus]');if(!b||e.button)return;const id=b.closest('[data-id]').dataset.id;holdP=setTimeout(()=>{held_=true;if(D.goals[id])askAmount(D.goals[id])},550)})
+ for(const e of['pointerup','pointercancel','pointerleave'])$('gl-'+k).addEventListener(e,stop)
+ $('gl-'+k).addEventListener('contextmenu',e=>e.target.closest('.pm')&&e.preventDefault())
+ $('gl-'+k).onclick=async e=>{const li=e.target.closest('[data-id]'),b=e.target.closest('button');if(!li||!b||!me)return;if(held_){held_=false;return}const id=li.dataset.id,g=D.goals[id],v=visiting();if(!g)return
+  if(b.dataset.c){if(!v||kind!=='mine')return;const c=b.dataset.c,was=g.cheers||[],on=!was.includes(c),to=on?[...was,c]:was.filter(x=>x!==c);D.goals[id]={...g,cheers:to};epoch++;const q=b.getBoundingClientRect();if(on)shower(c,q.left+q.width/2,q.top);redraw()
+   try{await rest('/rest/v1/rpc/cheer_goal',{method:'POST',body:JSON.stringify({p_id:id,p_cheers:to})});epoch++}catch(x){if(D.goals[id])D.goals[id].cheers=was;msg('That didn’t send. Try again when you’re online.');redraw()}return}
+  if(kind==='mine'&&v)return;const q=b.getBoundingClientRect(),pop=()=>splat(q.left+q.width/2,q.top+q.height/2,mine())
+  if(b.dataset.a==='amount')return askAmount(g)
+  if(b.dataset.a==='plus'){if(!addTo(id,1))pop();return redraw()}
+  if(b.dataset.a==='minus'){addTo(id,-Math.min(1,tidy(prog(g)-num(g.start))));return redraw()}
+  if(b.classList.contains('tick')){const d=!g.done;put('goals',id,{done:d});D.goals[id].done_by=d?me.user_id:null;if(d){const l=goals(kind,mf(),me.user_id);if(l.length>1&&l.every(isDone))bothSplash(kind==='ours'?['pink','blue']:[mine(),mine()]);else pop()}return redraw()}
   editGoal(id)}}
-async function editGoal(id){const g=D.goals[id],i=document.createElement('input');i.maxLength=200;i.value=g.text;i.setAttribute('aria-label','Goal');const parts=[i];let lock;i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('dr').querySelector('.main').click()}}
- if(g.kind==='mine'){const l=document.createElement('label');l.className='chk';lock=document.createElement('input');lock.type='checkbox';lock.checked=!!g.locked;l.append(lock,` Keep this private from ${Pet()}`);parts.push(l)}
- const r=await ask('Edit goal',parts,[['Move up','up'],['Move down','down'],['Delete','del'],['Save','save',1]]);if(!r||!me||!D.goals[id])return
+// a new month: choose what happens to each unfinished goal
+async function moveOver(kind,m){const l=unfinished(kind,m);if(!l.length)return;const from=MON[m-1],parts=l.map(g=>{const f=mk('fieldset'),p=prog(g),n='mv'+ ++uid;f.append(mk('legend','',g.text));const o=g.target?[...(p>0?[['on',`Carry on from ${p}`]]:[]),['zero',p>0?'Start again at 0':'Bring over'],['no','Leave in '+from]]:[['zero','Bring over'],['no','Leave in '+from]]
+  for(const [v,t] of o){const a=mk('label','chk'),i=mk('input');i.type='radio';i.name=n;i.value=v;i.checked=v==='zero';a.append(i,' '+t);f.append(a)}f.pick=()=>f.querySelector('input:checked')?.value||'no';return f})
+ if(await ask(`Unfinished in ${from}`,parts,[['Not now',''],['Done','yes',1]])!=='yes'||!me)return
+ l.forEach((g,i)=>{const c=D.goals[g.id],w=parts[i].pick();if(!c||c.carried)return;if(w!=='no')addGoal(kind,c.text,m,{locked:!!c.locked,...(c.target?{target:num(c.target),unit:c.unit||null,circle:linked(c)?c.circle:null,parent:c.parent||null,start:w==='on'?prog(c):0}:{})});put('goals',g.id,{carried:true})});redraw()}
+async function editGoal(id){const g=D.goals[id],i=mk('input');i.maxLength=200;i.value=g.text;i.setAttribute('aria-label','Goal');const f=countFields(g.kind,g.month,g),parts=[i,f];let lock;i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('dr').querySelector('.main').click()}}
+ if(g.kind==='mine'){const l=tickBox(`Keep this private from ${Pet()}`,g.locked);lock=l.box;parts.push(l)}
+ const r=await ask('Edit goal',parts,[['Move up','up'],['Move down','down'],['Delete','del'],['Save','save',1]],r=>{if(r==='save'&&f.bad()){f.flag();return false}return true});if(!r||!me||!D.goals[id])return
  if(r==='del')put('goals',id,{text:'',deleted:true})
- else if(r==='save'){const t=i.value.trim(),p={};if(t&&t!==g.text)p.text=t;if(lock&&lock.checked!==!!g.locked)p.locked=lock.checked;if(Object.keys(p).length)put('goals',id,p)}
+ else if(r==='save'){const t=i.value.trim(),p={},x=f.read();if(t&&t!==g.text)p.text=t;if(lock&&lock.checked!==!!g.locked)p.locked=lock.checked;for(const q in x)if((x[q]??null)!==(q==='target'&&g.target?num(g.target):g[q]??null))p[q]=x[q];if(Object.keys(p).length)put('goals',id,p)}
  else{const l=goals(g.kind,g.month-1,me.user_id),n=l.findIndex(x=>x.id===id),o=l[n+(r==='up'?-1:1)];if(o){const a=g.pos,b=o.pos===a?a+(r==='up'?-.5:.5):o.pos;put('goals',id,{pos:b});put('goals',o.id,{pos:a})}}
- monthGoals()}
+ redraw()}
 
 /* ---------- paint splash ---------- */
 let splashing=false
@@ -282,8 +332,8 @@ function splash(){if(splashing)return;if(!you&&!visiting())return ask('Not here 
  big.animate([{transform:'scale(0) rotate(0)'},{transform:`scale(${k*.35}) rotate(14deg)`,offset:.45},{transform:`scale(${k}) rotate(26deg)`}],{duration:620,easing:'cubic-bezier(.45,0,.4,1)',fill:'forwards'}).finished.then(()=>{go2();return $('paint').animate([{opacity:1},{opacity:0}],{duration:380,easing:'ease-out'}).finished}).catch(()=>{}).finally(()=>{$('paint').innerHTML='';splashing=false})}
 
 /* ---------- pop-ups ---------- */
-function ask(h,body,btns){return new Promise(res=>{$('dh').textContent=h;const b=$('db');b.replaceChildren();for(const t of[].concat(body)){if(t instanceof Node)b.append(t);else{const p=document.createElement('p');p.textContent=t;b.append(p)}}
- $('dr').replaceChildren(...btns.map(([t,v,main])=>{const e=document.createElement('button');e.className='btn'+(main?' main':'');e.value=v||'';e.textContent=t;return e}));const d=$('dlg');d.returnValue='';d.onclose=()=>res(d.returnValue);d.showModal()})}
+function ask(h,body,btns,check){return new Promise(res=>{$('dh').textContent=h;const b=$('db');b.replaceChildren();for(const t of[].concat(body)){if(t instanceof Node)b.append(t);else{const p=document.createElement('p');p.textContent=t;b.append(p)}}
+ $('dr').replaceChildren(...btns.map(([t,v,main])=>{const e=document.createElement('button');e.className='btn'+(main?' main':'');e.value=v||'';e.textContent=t;if(check)e.onclick=x=>{if(!check(v))x.preventDefault()};return e}));const d=$('dlg');d.returnValue='';d.onclose=()=>res(d.returnValue);d.showModal()})}
 async function showCode(code){const c=document.createElement('p');c.className='codebox';c.textContent=code;await ask('Save your recovery code',['If you ever forget your password, this code lets you back in. Take a screenshot or write it down. It won’t be shown again.',c],[['I’ve saved it','ok',1]])}
 
 /* ---------- controls ---------- */
@@ -292,7 +342,7 @@ $('acts').innerHTML='<button><i><svg width="30" height="30" viewBox="0 0 24 24">
 $('names').innerHTML=[0,1,2,3,4].map(i=>`<label><b></b><input id="n${i}" maxlength="24"></label>`).join('')
 const now=()=>iso(cur.m,cur.d),can=()=>me&&!visiting()
 $('moods').onclick=e=>{const b=e.target.closest('button');if(!b||!can())return;const v=+b.textContent;put('days',now(),{mood:day(cur.m,cur.d).mood===v?null:v});pDay()}
-$('acts').onclick=e=>{const b=e.target.closest('button');if(!b||!can())return;const i=[...$('acts').children].indexOf(b),c=day(cur.m,cur.d).c;put('days',now(),{c:[0,1,2,3,4].map(j=>j===i?!c?.[j]:!!c?.[j])});pDay()}
+$('acts').onclick=e=>{const b=e.target.closest('button');if(!b||!can())return;const i=[...$('acts').children].indexOf(b),c=day(cur.m,cur.d).c,lk=Object.values(D.goals).filter(g=>g.owner===me.user_id&&g.target&&!g.deleted&&linked(g)&&g.circle===i&&!isDone(g));put('days',now(),{c:[0,1,2,3,4].map(j=>j===i?!c?.[j]:!!c?.[j])});pDay();const fin=lk.filter(isDone);if(fin.length)reached(fin)}
 $('ren').onclick=()=>{const o=$('names').hidden;$('names').hidden=!o;$('ren').textContent=o?'Done':'Name the colours';$('ren').setAttribute('aria-expanded',o)}
 $('names').oninput=()=>{if(!can())return;put('settings',null,{names:[0,1,2,3,4].map(i=>$('n'+i).value)});pDay()}
 $('my').oninput=e=>can()&&put('days',now(),{my_day:e.target.value})
@@ -308,7 +358,7 @@ $('heart').onclick=()=>{const k=now();if(!you)return;react(k,!row('love_notes',y
 for(const k in F)$(F[k]).oninput=e=>can()&&put('months',cur.m+1,{[k]:e.target.value})
 $('cal').onclick=e=>{const b=e.target.closest('[data-d]');if(b)go('day',cur.m,+b.dataset.d)}
 $('yr').onclick=$('tot').onclick=e=>{const b=e.target.closest('[data-m]');if(b)go('month',+b.dataset.m)}
-$('new').onclick=()=>$('new').dataset.month?go('month',+$('new').dataset.month-1):goDate($('new').dataset.date);$('keepl').onclick=e=>{const b=e.target.closest('[data-date]');if(b)goDate(b.dataset.date)}
+$('new').onclick=()=>$('new').dataset.month?+$('new').dataset.month?go('month',+$('new').dataset.month-1):go('year'):goDate($('new').dataset.date);$('keepl').onclick=e=>{const b=e.target.closest('[data-date]');if(b)goDate(b.dataset.date)}
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);$('now').onclick=()=>{const t=today();if(t)go(tab,t.m,t.d)}
 document.querySelectorAll('nav [data-t]').forEach(b=>b.onclick=()=>go(b.dataset.t));$('swap').onclick=splash
 for(const [e,f] of[['pointerdown',e=>{if(e.button)return;try{$('hand').setPointerCapture(e.pointerId)}catch(x){}hold(true)}],['pointerup',()=>hold(false)],['pointercancel',()=>hold(false)],['lostpointercapture',()=>hold(false)],['contextmenu',e=>e.preventDefault()],['dragstart',e=>e.preventDefault()],['touchstart',e=>e.preventDefault()],['keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!e.repeat)hold(true)}}],['keyup',()=>hold(false)],['blur',()=>hold(false)]])$('hand').addEventListener(e,f,{passive:false})
@@ -321,7 +371,7 @@ $('acc').onclick=async()=>{const r=await ask('Account',[`Signed in as ${me.name}
  if(r==='save')backup();if(r==='load')$('rf').click()
  if(r==='out'){await flush();if(Object.keys(Q).length&&await ask('Some changes haven’t synced','If you sign out now, they’ll be lost.',[['Stay signed in','no',1],['Sign out anyway','yes']])!=='yes')return
   const id=ses?.id;rest('/auth/v1/logout?scope=local',{method:'POST'}).catch(()=>{});for(const k of['data-','queue-','drafts-'])store.set(k+id,null);setTimeout(signedOut,50)}}
-async function backup(){const t=new Date(),id=me.user_id,f=new File([JSON.stringify({app:'duo-2027',days:D.days[id]||{},months:D.months[id]||{},names:D.settings[id]?.names,private_notes:D.private_notes[id]||{},love_notes:D.love_notes[id]||{},songs:D.songs[id]||{},goals:Object.values(D.goals).filter(g=>!g.deleted&&g.text&&(g.owner===id||g.kind==='ours')).map(({kind,month,text,done,pos,locked})=>({kind,month,text,done,pos,locked}))})],`our-2027-backup-${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}.json`,{type:'application/json'})
+async function backup(){const t=new Date(),id=me.user_id,f=new File([JSON.stringify({app:'duo-2027',days:D.days[id]||{},months:D.months[id]||{},names:D.settings[id]?.names,private_notes:D.private_notes[id]||{},love_notes:D.love_notes[id]||{},songs:D.songs[id]||{},goals:Object.values(D.goals).filter(g=>!g.deleted&&g.text&&(g.owner===id||g.kind==='ours')).map(g=>({kind:g.kind,month:g.month,text:g.text,done:g.done,pos:g.pos,locked:g.locked,target:g.target||null,unit:g.unit||null,circle:linked(g)?g.circle:null,start:linked(g)?num(g.start):prog(g)}))})],`our-2027-backup-${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}.json`,{type:'application/json'})
  if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return msg('Backup shared.')}catch(e){if(e.name==='AbortError')return}}
  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);msg('Backup saved to your downloads.')}
 const text=(v,n)=>typeof v==='string'&&v.trim()?v.slice(0,n):null
@@ -332,7 +382,7 @@ function bringIn(j){const out={days:{},months:{},private_notes:{},songs:{}};let 
  if(j?.app==='menna-2027'&&j.data){nm=j.data.settings?.names;for(let m=0;m<12;m++){const a=j.data[`${Y}-${pad(m+1)}`];if(!a)continue;addMonth(m+1,a);for(let d=1;d<=len(m);d++){const x=a.days?.[d];if(x)addDay(iso(m,d),x.m,x.c,x.n)}}}
  else if(j?.app==='duo-2027'){nm=j.names;for(let m=0;m<12;m++){addMonth(m+1,j.months?.[m+1]);for(let d=1;d<=len(m);d++){const k=iso(m,d),x=j.days?.[k];addDay(k,x?.mood,x?.c,j.private_notes?.[k]?.body,x?.my_day);const s=j.songs?.[k];if(ID.test(s?.track_id||'')&&!songOn(me.user_id,k))out.songs[k]={track_id:s.track_id,title:text(s.title,200),cover:okCover(s.cover),msg:text(s.msg,200)}}}}else return -1
  const id=me.user_id;let n=0;for(const t in out)for(const k in out[t]){const key=t==='months'?+k:k,had=row(t,id,key),add={};for(const f in out[t][k])if(had[f]==null||had[f]===''||(f==='c'&&!had.c.some(Boolean)))add[f]=out[t][k][f];if(Object.keys(add).length){put(t,key,add);n++}}
- if(j.app==='duo-2027'&&Array.isArray(j.goals))for(const g of j.goals.slice(0,500)){const k=g?.kind==='ours'?'ours':'mine',t=text(g?.text,200);if(!t||!Number.isInteger(g.month)||g.month<1||g.month>12||goals(k,g.month-1,id).some(x=>x.text===t))continue;addGoal(k,t,g.month-1,{done:!!g.done,locked:k==='mine'&&!!g.locked});n++}
+ if(j.app==='duo-2027'&&Array.isArray(j.goals))for(const g of j.goals.slice(0,500)){const k=g?.kind==='ours'?'ours':'mine',t=text(g?.text,200);if(!t||!Number.isInteger(g.month)||g.month<0||g.month>12||goals(k,g.month-1,id).some(x=>x.text===t))continue;addGoal(k,t,g.month-1,{done:!!g.done,locked:k==='mine'&&!!g.locked,...(num(g.target)>0&&num(g.target)<=1e6?{target:num(g.target),unit:text(g.unit,20),circle:k==='mine'&&[0,1,2,3,4].includes(g.circle)?g.circle:null,start:Math.min(1e7,Math.max(0,num(g.start)))}:{})});n++}
  if(Array.isArray(nm)&&nm.some(x=>text(x,24))&&!D.settings[id]?.names?.some(x=>x)){put('settings',null,{names:[0,1,2,3,4].map(i=>text(nm[i],24)||'')});n++}return n}
 $('rf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!me)return;let j;try{j=JSON.parse(await f.text())}catch(x){}
  if(j?.app!=='menna-2027'&&j?.app!=='duo-2027')return ask('That file isn’t a backup','Choose the file ending in .json that the calendar saved for you.',[['Okay','',1]])
