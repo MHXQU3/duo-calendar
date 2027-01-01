@@ -14,7 +14,7 @@ const today=()=>{const t=new Date();return t.getFullYear()===Y?{m:t.getMonth(),d
 const store={get(k){try{return JSON.parse(localStorage.getItem('duo-'+k))}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem('duo-'+k):localStorage.setItem('duo-'+k,JSON.stringify(v));return true}catch(e){return false}}}
 
 /* ---------- state ---------- */
-const blank=()=>({members:[],days:{},months:{},settings:{},private_notes:{},love_notes:{},special:{}})
+const blank=()=>({members:[],days:{},months:{},settings:{},private_notes:{},love_notes:{},songs:{},special:{}})
 let ses=null,D=blank(),Q={},drafts={},me=null,you=null,who=null,tab='day',cur=today()||{m:0,d:1}
 const visiting=()=>who!==me&&!!me
 const row=(t,o,k)=>D[t][o]?.[k]||{},day=(m,d)=>row('days',who?.user_id,iso(m,d)),mon=m=>row('months',who?.user_id,m+1)
@@ -40,7 +40,7 @@ async function rest(path,o={}){let r=await raw(path,{...o,headers:{...o.headers,
 
 /* ---------- saving: every change goes into a queue that empties when online ---------- */
 const keepLocal=()=>{const a=store.set('data-'+ses.id,D),b=store.set('queue-'+ses.id,Q);store.set('drafts-'+ses.id,drafts);return a&&b}
-const KEYS={days:['owner','date'],months:['owner','month'],settings:['owner'],private_notes:['owner','date'],love_notes:['author','date']}
+const KEYS={days:['owner','date'],months:['owner','month'],settings:['owner'],private_notes:['owner','date'],love_notes:['author','date'],songs:['owner','date']}
 let flushT,flushing=false,epoch=0
 function put(table,k,patch){const [o,c]=KEYS[table],id=me.user_id
  if(c){(D[table][id]??={})[k]={...row(table,id,k),[o]:id,[c]:k,...patch}}else D[table][id]={...D[table][id],[o]:id,...patch}
@@ -55,7 +55,7 @@ async function flush(){if(flushing||!ses||!Object.keys(Q).length)return;flushing
  if(!left)say('Saved');else if(off){say(navigator.onLine?'Will retry':'Offline, will sync later');flushT=setTimeout(flush,15000)}else if(bad===left){say('Not saved');msg('One change couldn’t be saved. It’s still on this phone, and will be tried again.',1);flushT=setTimeout(flush,60000)}else flushT=setTimeout(flush,100)}
 let pulling=false,again=false
 async function pull(){if(!ses)return;if(pulling){again=true;return}pulling=true
- try{for(let tries=0;tries<4;tries++){again=false;const e0=epoch,T=['members','special_days','days','months','settings','private_notes','love_notes'],R=await Promise.all(T.map(async t=>(await rest(`/rest/v1/${t}?select=*`)).json()))
+ try{for(let tries=0;tries<4;tries++){again=false;const e0=epoch,T=['members','special_days','days','months','settings','private_notes','love_notes','songs'],R=await Promise.all(T.map(async t=>(await rest(`/rest/v1/${t}?select=*`)).json()))
    if(!ses)return;if(epoch!==e0){await new Promise(r=>setTimeout(r,900));continue}
    const n=blank();n.members=R[0];for(const s of R[1])n.special[s.date]=s;for(const t of T.slice(2))for(const x of R[T.indexOf(t)]){const [o,c]=KEYS[t];if(c)(n[t][x[o]]??={})[x[c]]=x;else n[t][x[o]]=x}
    for(const q of Object.values(Q)){const [o,c]=KEYS[q.table],b=q.body;if(c)(n[q.table][b[o]]??={})[b[c]]={...n[q.table][b[o]]?.[b[c]],...b};else n[q.table][b[o]]={...n[q.table][b[o]],...b}}
@@ -99,8 +99,9 @@ function head(){const {m,d}=cur,one=tab==='day'||tab==='month',L=S().l.split(' '
  $('prev').disabled=m===0&&(tab==='month'||d===1);$('next').disabled=m===11&&(tab==='month'||d===31)
  document.querySelectorAll('nav [data-t]').forEach(b=>b.dataset.t===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))
  $('swap').lastElementChild.textContent=v?'Mine':'My '+pet()
- const n=you&&!v?Object.values(D.love_notes[you.user_id]||{}).filter(x=>x.body&&!x.seen&&!(tab==='day'&&x.date===iso(m,d))).sort((a,b)=>a.date<b.date?-1:1)[0]:null
- $('new').hidden=!n;if(n){$('new').dataset.date=n.date;$('new').textContent=`New note from ${Pet()} on ${long(+n.date.slice(5,7)-1,+n.date.slice(8))}. Tap to read it.`}}
+ const fresh=(t,ok)=>Object.values(D[t][you?.user_id]||{}).filter(x=>ok(x)&&!x.seen&&!(tab==='day'&&x.date===iso(m,d))).map(x=>({date:x.date,song:t==='songs'}))
+ const n=you&&!v?[...fresh('love_notes',x=>x.body),...fresh('songs',x=>x.track_id)].sort((a,b)=>a.date<b.date?-1:1)[0]:null
+ $('new').hidden=!n;if(n){$('new').dataset.date=n.date;$('new').textContent=`New ${n.song?'song':'note'} from ${Pet()} on ${long(+n.date.slice(5,7)-1,+n.date.slice(8))}. Tap to open it.`}}
 function pDay(){const k=iso(cur.m,cur.d),x=day(cur.m,cur.d),n=names(),v=visiting(),col=S().col
  for(const b of $('moods').children){b.setAttribute('aria-pressed',x.mood===+b.textContent);b.disabled=v}
  $('didh').textContent=v?'What '+who.name+' did':'What I did';$('ren').hidden=v;if(v)$('names').hidden=true
@@ -111,6 +112,7 @@ function pDay(){const k=iso(cur.m,cur.d),x=day(cur.m,cur.d),n=names(),v=visiting
  const o=v?{}:row('love_notes',me.user_id,k),dr=drafts[k];$('loveh').textContent='Note for '+Pet();fill($('love'),dr??o.body)
  const same=(dr??o.body??'').trim()===(o.body||'');$('send').disabled=same;$('send').textContent=o.body?((dr??o.body).trim()?'Update':'Take it back'):'Send'
  $('lovest').textContent=!same&&dr!=null?'Not sent yet':o.body?(Q['love_notes|'+k]?'Sending…':o.heart?'Sent, and '+(you?.name||'they')+' loved it':o.seen?'Sent and read':'Sent'):''
+ pSong(k,v)
  $('myh').textContent=v?who.name+'’s day':'My day';$('myw').textContent=v?'':cap(Pet())+' can see this';fill($('my'),x.my_day);$('myt').textContent=x.my_day||'Nothing written yet.'
  const p=row('private_notes',who.user_id,k),open=!!p.shared&&(!v||!!p.body);$('priv').hidden=v&&!open;$('priv').classList.toggle('open',open)
  $('shackle').setAttribute('d',open?'M8 10V7a4 4 0 0 1 7.500-2':'M8 10V7a4 4 0 0 1 8 0v3');$('ph').textContent=v?'Shared with you':'Private notes';$('pt2').textContent=open?p.body||'':''
@@ -120,10 +122,10 @@ const cap=s=>s[0].toUpperCase()+s.slice(1),F={look:'f-look',notes:'f-notes',high
 function pMonth(){const m=cur.m,t=today(),col=S().col,nm=names();let h=WD.map(w=>`<div class="wd">${w}</div>`).join('');const off=first(m),n=Math.ceil((off+len(m))/7)*7
  for(let i=0;i<n;i++){const d=i-off+1;if(d<1||d>len(m)){h+='<div class="d e"></div>';continue}
   const x=day(m,d),sp=special(m,d),on=col.map((_,j)=>x.c?.[j]?nm[j]:'').filter(Boolean)
-  h+=`<button class="d${sp?' love':''}${x.mood?' is':''}${t&&t.m===m&&t.d===d?' today':''}" data-d="${d}" aria-label="${esc(d+' '+MON[m]+(sp?', '+sp.title:'')+(x.mood?', mood '+x.mood:'')+(on.length?', '+on.join(', '):''))}"><span class="t">${sp?use('love'):d}<span class="m">${+x.mood||''}</span></span><span class="dots">${col.map((c,j)=>`<i style="--c:${c}"${x.c?.[j]?' class="on"':''}></i>`).join('')}</span></button>`}
- $('cal').innerHTML=h;for(const k in F){fill($(F[k]),mon(m)[k]);$(F[k]).disabled=visiting()}$('mw').textContent=cap(Pet())+' can see everything on this page.'}
+  h+=`<button class="d${sp?' love':''}${x.mood?' is':''}${t&&t.m===m&&t.d===d?' today':''}" data-d="${d}" aria-label="${esc(d+' '+MON[m]+(sp?', '+sp.title:'')+(x.mood?', mood '+x.mood:'')+(on.length?', '+on.join(', '):''))}"><span class="t">${sp?use('love'):d}<span class="m">${+x.mood||''}</span></span>${songOn(me.user_id,iso(m,d))||songOn(theirs(),iso(m,d))?`<span class="mn">${NOTE}</span>`:''}<span class="dots">${col.map((c,j)=>`<i style="--c:${c}"${x.c?.[j]?' class="on"':''}></i>`).join('')}</span></button>`}
+ $('cal').innerHTML=h;for(const k in F){fill($(F[k]),mon(m)[k]);$(F[k]).disabled=visiting()}$('mw').textContent=cap(Pet())+' can see everything on this page.';monthSongs()}
 function pYear(){const t=today(),R=S().r.split(' ');$('yr').innerHTML=MON.map((n,m)=>`<button data-m="${m}" aria-label="Open ${n}"><h3 style="background:${hd(m)}">${n}${use(R[m])}</h3><div class="grid">${'<span class="x"></span>'.repeat(first(m))}${Array.from({length:len(m)},(_,i)=>{const v=+day(m,i+1).mood;return special(m,i+1)?`<span class="x">${use('love')}</span>`:`<span${t&&t.m===m&&t.d===i+1?' class="now"':''}${v?` style="background:${S().shade(v)}"`:''}></span>`}).join('')}</div></button>`).join('')
- $('key').innerHTML='Mood 1'+[1,3,5,7,10].map(v=>`<i style="background:${S().shade(v)}"></i>`).join('')+'10'}
+ $('key').innerHTML='Mood 1'+[1,3,5,7,10].map(v=>`<i style="background:${S().shade(v)}"></i>`).join('')+'10';repeats()}
 const HP='M50 84C18 62 8 46 14 30C20 14 41 14 50 32C59 14 80 14 86 30C92 46 82 62 50 84Z'
 function pTot(){const n=names(),all=[...Array(12).keys()],col=S().col,R=S().r.split(' '),v=visiting()
  $('sum').innerHTML=col.map((c,i)=>`<div><i style="--c:${c}"></i><b>${all.reduce((s,m)=>s+count(m,i),0)}</b>${esc(n[i])}</div>`).join('')+`<div><i class="h"><svg viewBox="8 12 84 76"><path d="${HP}" fill="#e0313f"/></svg></i><b>${avg(moods())||'–'}</b>Mood</div>`
@@ -131,21 +133,73 @@ function pTot(){const n=names(),all=[...Array(12).keys()],col=S().col,R=S().r.sp
  $('keep').hidden=v;if(v)return;$('keeph').textContent='Notes from '+Pet();const l=Object.values(D.love_notes[you?.user_id]||{}).filter(x=>x.body).sort((a,b)=>a.date<b.date?1:-1)
  $('keepl').innerHTML=l.length?l.map(x=>`<button data-date="${esc(x.date)}"><b>${esc(long(+x.date.slice(5,7)-1,+x.date.slice(8)))}</b><span class="txt">${esc(x.body)}</span></button>`).join(''):'<p>They’ll collect here as they arrive.</p>'}
 function paint(){if(!me||!who){$('app').hidden=true;return}$('app').hidden=false;$('gate').hidden=true;head();for(const v of['day','month','year','totals'])$('v-'+v).hidden=v!==tab;({day:pDay,month:pMonth,year:pYear,totals:pTot})[tab]()}
-const go=(t,m,d)=>{document.activeElement?.blur?.();if(t!==tab)scrollTo(0,0);tab=t;cur={m:m??cur.m,d:d??cur.d};cur.d=Math.min(cur.d,len(cur.m));$('names').hidden=true;$('ren').textContent='Name the colours';$('ren').setAttribute('aria-expanded','false');paint()}
+const go=(t,m,d)=>{document.activeElement?.blur?.();const was=now();if(t!==tab)scrollTo(0,0);tab=t;cur={m:m??cur.m,d:d??cur.d};cur.d=Math.min(cur.d,len(cur.m));if(now()!==was)resetSong();$('names').hidden=true;$('ren').textContent='Name the colours';$('ren').setAttribute('aria-expanded','false');paint()}
 const goDate=s=>go('day',+s.slice(5,7)-1,+s.slice(8))
 const step=s=>{if(tab==='month')return go('month',cur.m+s);const x=new Date(Y,cur.m,cur.d+s);if(x.getFullYear()===Y)go('day',x.getMonth(),x.getDate())}
 
+/* ---------- song of the day ---------- */
+const ID=/^[A-Za-z0-9]{22}$/,NOTE='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l11-2.500V15.500" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linejoin="round" stroke-linecap="round"/><ellipse cx="6.300" cy="18.300" rx="3.200" ry="2.700" fill="currentColor"/><ellipse cx="17.300" cy="15.800" rx="3.200" ry="2.700" fill="currentColor"/></svg>'
+const okCover=u=>typeof u==='string'&&/^https:\/\/[a-z0-9.-]+\.(scdn\.co|spotifycdn\.com)\/\S{1,240}$/.test(u)?u:null
+const art=s=>okCover(s.cover)?`<img src="${esc(s.cover)}" alt="" loading="lazy">`:`<span class="noart">${NOTE}</span>`,sname=s=>s.title||'A song on Spotify'
+const theirs=()=>you?.user_id,songOn=(o,k)=>{const x=o&&row('songs',o,k);return x?.track_id&&ID.test(x.track_id)?x:null}
+function player(id){const f=document.createElement('iframe');f.src='https://open.spotify.com/embed/track/'+id;f.title='Spotify player';f.allow='autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';f.className='player';return f}
+// only redrawn when the song itself changes, so music isn't cut off by a refresh
+function card(el,s){const k=s?[s.date,s.track_id,s.title,s.cover,s.msg].join('|'):'';if(el.dataset.k===k)return;el.dataset.k=k;if(!s){el.replaceChildren();return}
+ el.innerHTML=`<button class="tune" aria-label="Play ${esc(sname(s))}"><span class="art">${art(s)}<i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l12 7-12 7z" fill="#fff"/></svg></i></span><span><b>${esc(sname(s))}</b>${s.msg?`<span class="txt">${esc(s.msg)}</span>`:''}</span></button><a class="link" href="https://open.spotify.com/track/${esc(s.track_id)}" target="_blank" rel="noopener">Open in Spotify</a>`
+ el.firstChild.onclick=()=>{const p=document.createElement('div');if(s.msg){const t=document.createElement('p');t.className='txt';t.textContent=s.msg;p.append(t)}p.prepend(player(s.track_id));el.firstChild.replaceWith(p)}}
+let pick=null,editing=false,look=0
+function resetSong(){pick=null;editing=false;look++;$('sl').value=$('sm').value=$('st').value='';$('se').textContent=''}
+function parseLink(t){t=t.trim();let m=t.match(/spotify:track:([A-Za-z0-9]{22})/)||t.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:embed\/)?track\/([A-Za-z0-9]{22})(?![A-Za-z0-9])/);if(m)return{id:m[1]}
+ m=t.match(/https:\/\/(?:spotify\.link|spotify\.app\.link|open\.spotify\.com)\/\S+/);if(m)return/\/(album|playlist|artist|episode|show)\//.test(m[0])?{wrong:1}:{url:m[0]};return null}
+async function lookup(){const t=$('sl').value,n=++look;pick=null;if(!t.trim()){$('se').textContent='';return pSong(now(),false)}
+ const l=parseLink(t);if(!l){$('se').textContent='That doesn’t look like a Spotify song link.';return pSong(now(),false)}if(l.wrong){$('se').textContent='That link isn’t a single song. Share the song itself from Spotify.';return pSong(now(),false)}
+ $('se').textContent='Finding the song…';let j=null;const c=new AbortController(),w=setTimeout(()=>c.abort(),10000)
+ try{const r=await fetch('https://open.spotify.com/oembed?url='+encodeURIComponent(l.id?'https://open.spotify.com/track/'+l.id:l.url),{signal:c.signal,credentials:'omit'});if(r.ok)j=await r.json()}catch(e){}clearTimeout(w)
+ if(n!==look||!me)return;const id=l.id||String(j?.html||'').match(/embed\/track\/([A-Za-z0-9]{22})/)?.[1]
+ if(!id){$('se').textContent='That link couldn’t be opened. Open the song in Spotify, then tap Share and Copy link.';return pSong(now(),false)}
+ pick={track_id:id,title:typeof j?.title==='string'?j.title.slice(0,200):'',cover:okCover(j?.thumbnail_url)};$('st').value=pick.title;$('se').textContent=pick.title?'':'The name didn’t load, so type it in and it’s ready to send.';pSong(now(),false)}
+function pSong(k,v){const s=songOn(theirs(),k),o=songOn(me.user_id,k),same=s&&o&&s.track_id===o.track_id
+ $('ts').hidden=!s;card($('tsc'),s)
+ if(s){$('tsh').innerHTML=`<span>${esc(same?'You both picked this song!':v?you.name+'’s song of the day':'Song from '+Pet())}</span><span class="mn">${NOTE}</span>`;$('sheart').setAttribute('aria-pressed',!!s.heart);$('sheart').innerHTML=use('love')+(s.heart?'You loved this':'Love this');if(!s.seen&&!document.hidden)react(k,undefined,'songs')}
+ if(same&&!v&&!document.hidden){const seen=store.get('match-'+me.user_id)||[],g=k+o.track_id;if(!seen.includes(g)){store.set('match-'+me.user_id,[...seen,g]);setTimeout(bothSplash,350)}}
+ if(v)return;const form=!o||editing;$('sw').textContent=cap(Pet())+' can see this';$('sf').hidden=!form;card($('sc'),form?null:o)
+ $('sp').innerHTML=form&&pick?`<div class="tune"><span class="art">${art(pick)}</span><span><b>${esc($('st').value||'Your song')}</b></span></div>`:'';$('sx').hidden=!pick;$('l-st').hidden=!!pick?.title
+ $('ssend').hidden=!form;$('ssend').disabled=!pick;$('sedit').hidden=$('sdel').hidden=form;$('scan').hidden=!(form&&o)
+ $('ss').textContent=form||!o?'':Q['songs|'+k]?'Sending…':o.heart?'Sent, and '+(you?.name||'they')+' loved it':o.seen?'Sent and seen':'Sent'}
+$('sl').oninput=()=>{clearTimeout(lookup.t);lookup.t=setTimeout(lookup,350)}
+$('st').oninput=()=>pick&&pSong(now(),false)
+$('ssend').onclick=()=>{if(!can()||!pick)return;const k=now();put('songs',k,{track_id:pick.track_id,title:$('st').value.trim()||null,cover:pick.cover,msg:$('sm').value.trim()||null});Object.assign(D.songs[me.user_id][k],{seen:false,heart:false});resetSong();clearTimeout(flushT);flush().then(()=>me&&paint());paint()}
+$('sedit').onclick=()=>{resetSong();editing=true;pSong(now(),false);$('sl').focus()};$('scan').onclick=()=>{resetSong();pSong(now(),false)}
+$('sdel').onclick=async()=>{const k=now();if(await ask('Remove this song?','It’ll disappear from this day for both of you.',[['Keep it','no'],['Remove it','yes',1]])!=='yes'||!can())return;put('songs',k,{track_id:null,title:null,cover:null,msg:null});resetSong();clearTimeout(flushT);flush();paint()}
+$('sheart').onclick=()=>{const k=now(),s=songOn(theirs(),k);if(s){react(k,!s.heart,'songs');pSong(k,visiting())}}
+const allSongs=()=>[me,you].filter(Boolean).flatMap(p=>Object.values(D.songs[p.user_id]||{}).filter(x=>ID.test(x.track_id||'')).map(x=>({...x,by:p})))
+let more=-1
+function monthSongs(){const m=cur.m,l=allSongs().filter(x=>+x.date.slice(5,7)===m+1).sort((a,b)=>a.date<b.date?1:-1),N=6,all=more===m
+ $('msl').innerHTML=l.length?(all?l:l.slice(0,N)).map(s=>`<button class="tune ${s.by.side}" data-date="${esc(s.date)}" data-by="${esc(s.by.user_id)}"><span class="art">${art(s)}</span><span><b>${esc(sname(s))}</b><small>${+s.date.slice(8)} ${MON[m].slice(0,3)}, picked by ${esc(s.by===me?'me':s.by.name)}</small></span></button>`).join(''):'<p>Songs you both pick this month will show up here.</p>'
+ $('msa').hidden=l.length<=N;$('msa').textContent=all?'Show fewer':`Show all ${l.length}`}
+$('msa').onclick=()=>{more=more===cur.m?-1:cur.m;monthSongs()}
+$('msl').onclick=e=>{const b=e.target.closest('[data-date]');if(!b)return;who=b.dataset.by===theirs()&&visiting()?you:me;goDate(b.dataset.date)}
+function repeats(){const g={};for(const s of allSongs().sort((a,b)=>a.date<b.date?-1:1)){const x=g[s.track_id]??={n:0};Object.assign(x,s,{title:s.title||x.title,cover:s.cover||x.cover,n:x.n+1})}
+ const l=Object.values(g).sort((a,b)=>b.n-a.n||(a.date<b.date?1:-1)),hot=l.filter(x=>x.n>=5),show=hot.length?hot:l.slice(0,3)
+ $('reph').textContent=hot.length?'On repeat':'Top songs so far';$('repl').innerHTML=(show.length?show.map(s=>`<button class="tune" data-id="${esc(s.track_id)}"><span class="art">${art(s)}</span><span><b>${esc(sname(s))}</b><small>Picked ${s.n===1?'once':s.n===2?'twice':s.n+' times'} between you</small></span></button>`).join(''):'<p>Your most picked songs will show up here.</p>')+(show.length&&!hot.length?'<p class="wide">Songs picked 5 times or more will move into On repeat.</p>':'')}
+$('repl').onclick=async e=>{const b=e.target.closest('[data-id]');if(!b||!ID.test(b.dataset.id))return;const a=document.createElement('a');a.className='link';a.href='https://open.spotify.com/track/'+b.dataset.id;a.target='_blank';a.rel='noopener';a.textContent='Open in Spotify';await ask(b.querySelector('b').textContent,[player(b.dataset.id),a],[['Close','',1]]);$('db').replaceChildren()}
+
 /* ---------- paint splash ---------- */
 let splashing=false
+// a blob with wobbly arms
+function blob(){const N=11,pts=Array.from({length:N*2},(_,i)=>{const a=Math.PI*i/N,q=i%2?62:80+Math.random()*26;return[q*Math.cos(a),q*Math.sin(a)]}),mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2],t=q=>q.map(v=>v.toFixed(1)).join()
+ return'M'+t(mid(pts.at(-1),pts[0]))+pts.map((q,i)=>`Q${t(q)} ${t(mid(q,pts[(i+1)%pts.length]))}`).join('')+'Z'}
+const drop=(b,x,y)=>`<svg viewBox="-100 -100 200 200" style="left:${x}px;top:${y}px">${b}</svg>`
+// both picked the same song on the same day: one pink and one blue splat
+function bothSplash(){if(splashing||matchMedia('(prefers-reduced-motion:reduce)').matches||!Element.prototype.animate)return;splashing=true;const W=innerWidth,H=innerHeight,k=Math.min(W,H)/210,at=[[W*.3,H*.38,'pink'],[W*.7,H*.55,'blue']]
+ $('paint').innerHTML=at.map(([x,y,s])=>drop(`<path d="${blob()}" fill="${SIDE[s].splat}"/>`,x,y)).join('')+Array.from({length:12},(_,i)=>drop(`<circle r="${8+Math.random()*16}" fill="${SIDE[i%2?'pink':'blue'].splat}"/>`,Math.random()*W,Math.random()*H)).join('')
+ Promise.all([...$('paint').children].map((e,i)=>e.animate([{transform:'scale(0)'},{transform:`scale(${i<2?k*1.12:1.1})`,offset:.6},{transform:`scale(${i<2?k:1})`}],{duration:480,delay:i<2?i*160:200+Math.random()*250,easing:'ease-out',fill:'both'}).finished)).then(()=>$('paint').animate([{opacity:1},{opacity:0}],{duration:650,delay:350}).finished).catch(()=>{}).finally(()=>{$('paint').innerHTML='';splashing=false})}
 function splash(){if(splashing)return;if(!you&&!visiting())return ask('Not here yet',`${cap(Pet())} hasn’t set up their side yet. Once they do, their calendar opens here.`,[['Okay']])
  const to=visiting()?me:you,go2=()=>{document.activeElement?.blur?.();who=to;scrollTo(0,0);$('names').hidden=true;paint()}
  if(matchMedia('(prefers-reduced-motion:reduce)').matches||!Element.prototype.animate)return go2()
  splashing=true;const r=$('swap').getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,reach=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y)),c=SIDE[to.side].splat
- // a blob with wobbly arms and a few flying drops
- const N=11,pts=Array.from({length:N*2},(_,i)=>{const a=Math.PI*i/N,q=i%2?62:80+Math.random()*26;return[q*Math.cos(a),q*Math.sin(a)]}),mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2]
- let p='M'+mid(pts.at(-1),pts[0]).map(v=>v.toFixed(1));pts.forEach((q,i)=>p+=`Q${q.map(v=>v.toFixed(1))} ${mid(q,pts[(i+1)%pts.length]).map(v=>v.toFixed(1))}`)
- const svg=(b,s)=>`<svg viewBox="-100 -100 200 200" style="left:${x}px;top:${y}px;${s||''}">${b}</svg>`
- $('paint').innerHTML=svg(`<path d="${p}Z" fill="${c}"/>`)+Array.from({length:9},()=>svg(`<circle r="${10+Math.random()*26}" fill="${c}"/>`)).join('')
+ const p=blob(),svg=(b,s)=>drop(b,x,y,s)
+ $('paint').innerHTML=svg(`<path d="${p}" fill="${c}"/>`)+Array.from({length:9},()=>svg(`<circle r="${10+Math.random()*26}" fill="${c}"/>`)).join('')
  const [big,...drops]=$('paint').children,k=reach/60
  drops.forEach(e=>{const a=-Math.PI*(.08+Math.random()*.84),q=reach*(.35+Math.random()*.55);e.animate([{transform:'translate(0,0) scale(.2)'},{transform:`translate(${Math.cos(a)*q}px,${Math.sin(a)*q}px) scale(${1+Math.random()})`}],{duration:380,easing:'cubic-bezier(.1,.7,.3,1)',fill:'forwards'})})
  big.animate([{transform:'scale(0) rotate(0)'},{transform:`scale(${k*.35}) rotate(14deg)`,offset:.45},{transform:`scale(${k}) rotate(26deg)`}],{duration:620,easing:'cubic-bezier(.45,0,.4,1)',fill:'forwards'}).finished.then(()=>{go2();return $('paint').animate([{opacity:1},{opacity:0}],{duration:380,easing:'ease-out'}).finished}).catch(()=>{}).finally(()=>{$('paint').innerHTML='';splashing=false})}
@@ -171,8 +225,8 @@ $('share').onclick=async()=>{if(!can())return;const k=now(),p=row('private_notes
  else if(await ask('Are you sure you want to share this?',[`${cap(Pet())} will be able to read this note straight away.`,'You can lock it again later, but they may have already seen it.'],[['Keep it private','no'],['Share it','yes',1]])==='yes'&&me)put('private_notes',k,{shared:true});if(me)paint()}
 $('love').oninput=e=>{if(!can())return;drafts[now()]=e.target.value;keepLocal();pDay()}
 $('send').onclick=()=>{if(!can())return;const k=now();put('love_notes',k,{body:$('love').value.trim()});D.love_notes[me.user_id][k]={...row('love_notes',me.user_id,k),seen:false};delete drafts[k];keepLocal();clearTimeout(flushT);flush().then(()=>me&&paint());pDay()}
-async function react(k,heart){const x=row('love_notes',you.user_id,k),h=heart??x.heart;if(x.busy)return;D.love_notes[you.user_id][k]={...x,seen:true,heart:h};epoch++
- try{await rest('/rest/v1/rpc/react',{method:'POST',body:JSON.stringify({p_date:k,p_heart:heart??null})});epoch++}catch(e){if(heart!=null)msg('That didn’t send. Try again when you’re online.');if(you)D.love_notes[you.user_id][k]={...x,seen:true};if(tab==='day'&&me)pDay()}}
+async function react(k,heart,T='love_notes'){const x=row(T,you.user_id,k),h=heart??x.heart;D[T][you.user_id][k]={...x,seen:true,heart:h};epoch++
+ try{await rest('/rest/v1/rpc/'+(T==='songs'?'react_song':'react'),{method:'POST',body:JSON.stringify({p_date:k,p_heart:heart??null})});epoch++}catch(e){if(heart!=null)msg('That didn’t send. Try again when you’re online.');if(you)D[T][you.user_id][k]={...x,seen:true};if(tab==='day'&&me)pDay()}}
 $('heart').onclick=()=>{const k=now();if(!you)return;react(k,!row('love_notes',you.user_id,k).heart);pDay()}
 for(const k in F)$(F[k]).oninput=e=>can()&&put('months',cur.m+1,{[k]:e.target.value})
 $('cal').onclick=e=>{const b=e.target.closest('[data-d]');if(b)go('day',cur.m,+b.dataset.d)}
@@ -186,16 +240,16 @@ $('acc').onclick=async()=>{const r=await ask('Account',[`Signed in as ${me.name}
  if(r==='save')backup();if(r==='load')$('rf').click()
  if(r==='out'){await flush();if(Object.keys(Q).length&&await ask('Some changes haven’t synced','If you sign out now, they’ll be lost.',[['Stay signed in','no',1],['Sign out anyway','yes']])!=='yes')return
   const id=ses?.id;rest('/auth/v1/logout?scope=local',{method:'POST'}).catch(()=>{});for(const k of['data-','queue-','drafts-'])store.set(k+id,null);setTimeout(signedOut,50)}}
-async function backup(){const t=new Date(),id=me.user_id,f=new File([JSON.stringify({app:'duo-2027',days:D.days[id]||{},months:D.months[id]||{},names:D.settings[id]?.names,private_notes:D.private_notes[id]||{},love_notes:D.love_notes[id]||{}})],`our-2027-backup-${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}.json`,{type:'application/json'})
+async function backup(){const t=new Date(),id=me.user_id,f=new File([JSON.stringify({app:'duo-2027',days:D.days[id]||{},months:D.months[id]||{},names:D.settings[id]?.names,private_notes:D.private_notes[id]||{},love_notes:D.love_notes[id]||{},songs:D.songs[id]||{}})],`our-2027-backup-${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}.json`,{type:'application/json'})
  if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return msg('Backup shared.')}catch(e){if(e.name==='AbortError')return}}
  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);msg('Backup saved to your downloads.')}
 const text=(v,n)=>typeof v==='string'&&v.trim()?v.slice(0,n):null
 // reads this site's backups and the ones from the first calendar; only fills in blanks
-function bringIn(j){const out={days:{},months:{},private_notes:{}};let nm=null
+function bringIn(j){const out={days:{},months:{},private_notes:{},songs:{}};let nm=null
  const addDay=(k,m,c,note,mine)=>{const r={};if(Number.isInteger(m)&&m>0&&m<11)r.mood=m;if(Array.isArray(c)&&c.some(Boolean))r.c=[0,1,2,3,4].map(i=>!!c[i]);if(text(mine,2000))r.my_day=text(mine,2000);if(Object.keys(r).length)out.days[k]=r;if(text(note,4000))out.private_notes[k]={body:text(note,4000)}}
  const addMonth=(m,a)=>{const r={};for(const k in F)if(text(a?.[k],k==='word'?80:k==='high'?400:2000))r[k]=text(a[k],k==='word'?80:k==='high'?400:2000);if(Object.keys(r).length)out.months[m]=r}
  if(j?.app==='menna-2027'&&j.data){nm=j.data.settings?.names;for(let m=0;m<12;m++){const a=j.data[`${Y}-${pad(m+1)}`];if(!a)continue;addMonth(m+1,a);for(let d=1;d<=len(m);d++){const x=a.days?.[d];if(x)addDay(iso(m,d),x.m,x.c,x.n)}}}
- else if(j?.app==='duo-2027'){nm=j.names;for(let m=0;m<12;m++){addMonth(m+1,j.months?.[m+1]);for(let d=1;d<=len(m);d++){const k=iso(m,d),x=j.days?.[k];addDay(k,x?.mood,x?.c,j.private_notes?.[k]?.body,x?.my_day)}}}else return -1
+ else if(j?.app==='duo-2027'){nm=j.names;for(let m=0;m<12;m++){addMonth(m+1,j.months?.[m+1]);for(let d=1;d<=len(m);d++){const k=iso(m,d),x=j.days?.[k];addDay(k,x?.mood,x?.c,j.private_notes?.[k]?.body,x?.my_day);const s=j.songs?.[k];if(ID.test(s?.track_id||'')&&!songOn(me.user_id,k))out.songs[k]={track_id:s.track_id,title:text(s.title,200),cover:okCover(s.cover),msg:text(s.msg,200)}}}}else return -1
  const id=me.user_id;let n=0;for(const t in out)for(const k in out[t]){const key=t==='months'?+k:k,had=row(t,id,key),add={};for(const f in out[t][k])if(had[f]==null||had[f]===''||(f==='c'&&!had.c.some(Boolean)))add[f]=out[t][k][f];if(Object.keys(add).length){put(t,key,add);n++}}
  if(Array.isArray(nm)&&nm.some(x=>text(x,24))&&!D.settings[id]?.names?.some(x=>x)){put('settings',null,{names:[0,1,2,3,4].map(i=>text(nm[i],24)||'')});n++}return n}
 $('rf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!me)return;let j;try{j=JSON.parse(await f.text())}catch(x){}
@@ -222,7 +276,7 @@ $('gf').onsubmit=async e=>{e.preventDefault();if($('gb').disabled)return;const u
   const r=await account({action:mode,username:u,password:p,email:$('email').value.trim(),code:$('code').value});if(r.error)return fail(r.error)
   $('pass').value='';$('code').value='';$('email').value='';if(r.code)await showCode(r.code);if(!r.session)return gate('login','You’re set up. Sign in with your new password.');keepSession(r.session);await start()
  }finally{$('gb').disabled=false}}
-function signedOut(){hang();clearTimeout(flushT);ses=null;me=you=who=null;D=blank();Q={};drafts={};store.set('session',null);if($('dlg').open)$('dlg').close();msg('');gate('user')}
+function signedOut(){hang();clearTimeout(flushT);ses=null;me=you=who=null;resetSong();for(const i of['sc','tsc'])card($(i),null);D=blank();Q={};drafts={};store.set('session',null);if($('dlg').open)$('dlg').close();msg('');gate('user')}
 async function start(){D={...blank(),...store.get('data-'+ses.id)};Q=store.get('queue-'+ses.id)||{};drafts=store.get('drafts-'+ses.id)||{};people();tab='day';cur=today()||{m:0,d:1};$('gate').hidden=true
  if(me)paint();else{$('msg').hidden=true}say('Opening…');navigator.storage?.persist?.().catch(()=>{});await pull();if(ses&&!me){gate('user','Your calendar couldn’t be loaded. Check your internet and try again.')}flush();live()}
 const h=new URLSearchParams(location.hash.slice(1));if(location.hash)history.replaceState(null,'',location.pathname)
