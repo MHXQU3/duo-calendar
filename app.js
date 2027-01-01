@@ -14,7 +14,7 @@ const today=()=>{const t=new Date();return t.getFullYear()===Y?{m:t.getMonth(),d
 const store={get(k){try{return JSON.parse(localStorage.getItem('duo-'+k))}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem('duo-'+k):localStorage.setItem('duo-'+k,JSON.stringify(v));return true}catch(e){return false}}}
 
 /* ---------- state ---------- */
-const blank=()=>({members:[],days:{},months:{},settings:{},private_notes:{},love_notes:{},songs:{},goals:{},special:{}})
+const blank=()=>({members:[],days:{},months:{},settings:{},private_notes:{},love_notes:{},songs:{},goals:{},reaches:{},hands:{},special:{}})
 let ses=null,D=blank(),Q={},drafts={},me=null,you=null,who=null,tab='day',cur=today()||{m:0,d:1}
 const visiting=()=>who!==me&&!!me
 const row=(t,o,k)=>D[t][o]?.[k]||{},day=(m,d)=>row('days',who?.user_id,iso(m,d)),mon=m=>row('months',who?.user_id,m+1)
@@ -56,9 +56,9 @@ async function flush(){if(flushing||!ses||!Object.keys(Q).length)return;flushing
  if(!left)say('Saved');else if(off){say(navigator.onLine?'Will retry':'Offline, will sync later');flushT=setTimeout(flush,15000)}else if(bad===left){say('Not saved');msg('One change couldn’t be saved. It’s still on this phone, and will be tried again.',1);flushT=setTimeout(flush,60000)}else flushT=setTimeout(flush,100)}
 let pulling=false,again=false
 async function pull(){if(!ses)return;if(pulling){again=true;return}pulling=true
- try{for(let tries=0;tries<4;tries++){again=false;const e0=epoch,T=['members','special_days','days','months','settings','private_notes','love_notes','songs','goals'],R=await Promise.all(T.map(async t=>(await rest(`/rest/v1/${t}?select=*`)).json()))
+ try{for(let tries=0;tries<4;tries++){again=false;const e0=epoch,T=['members','special_days','days','months','settings','private_notes','love_notes','songs','goals','reaches','hands'],R=await Promise.all(T.map(async t=>(await rest(`/rest/v1/${t}?select=*`)).json()))
    if(!ses)return;if(epoch!==e0){await new Promise(r=>setTimeout(r,900));continue}
-   const n=blank();n.members=R[0];for(const s of R[1])n.special[s.date]=s;for(const t of T.slice(2))for(const x of R[T.indexOf(t)]){const [o,c]=KEYS[t];if(c)(n[t][x[o]]??={})[x[c]]=x;else n[t][x[o]]=x}
+   const n=blank();n.members=R[0];for(const x of R[T.indexOf('reaches')])n.reaches[x.owner]=x;n.hands=R[T.indexOf('hands')][0]||{};for(const s of R[1])n.special[s.date]=s;for(const t of T.slice(2).filter(t=>KEYS[t]))for(const x of R[T.indexOf(t)]){const [o,c]=KEYS[t];if(c)(n[t][x[o]]??={})[x[c]]=x;else n[t][x[o]]=x}
    for(const q of Object.values(Q)){const [o,c]=KEYS[q.table],b=q.body;if(c)(n[q.table][b[o]]??={})[b[c]]={...n[q.table][b[o]]?.[b[c]],...b};else n[q.table][b[o]]={...(n[q.table][b[o]]||(q.table==='goals'?D.goals[b.id]:null)),...b}}
    D=n;keepLocal();people();if(!Object.keys(Q).length)say('Synced');paint();if(!again)break}}
  catch(e){if(ses)say(navigator.onLine?'Can’t reach the calendar':'Offline');if(ses&&navigator.onLine&&!me)msg('Your calendar couldn’t be loaded. It’ll keep trying while this is open.',1)}
@@ -68,15 +68,48 @@ let pullT;const pullSoon=()=>{clearTimeout(pullT);pullT=setTimeout(pull,600)}
 /* ---------- live updates ---------- */
 let ws,beat,wsT,tries=0
 function live(){clearTimeout(wsT);if(!ses||ws||document.hidden)return
- token().then(tk=>{if(ws||!ses)return;const s=ws=new WebSocket(API.replace('https','wss')+'/realtime/v1/websocket?apikey='+PUB+'&vsn=1.0.0');let ref=1;const tx=(topic,event,payload)=>s.readyState===1&&s.send(JSON.stringify({topic,event,payload,ref:String(ref++)}))
-  s.onopen=()=>{tx('realtime:pulse','phx_join',{config:{broadcast:{self:false},presence:{key:''},postgres_changes:[{event:'*',schema:'public',table:'pulse'}]},access_token:tk});let sent=tk
-   beat=setInterval(async()=>{tx('phoenix','heartbeat',{});try{const n=await token();if(n!==sent){sent=n;tx('realtime:pulse','access_token',{access_token:n})}}catch(e){}},25000)}
-  s.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}if(m.event==='postgres_changes')pullSoon();else if(m.event==='phx_reply'&&m.topic==='realtime:pulse'&&m.payload?.status==='ok'){tries=0}else if(m.event==='phx_error'||m.event==='phx_close')s.close()}
-  s.onclose=()=>{clearInterval(beat);if(ws===s)ws=null;if(ses&&!document.hidden)wsT=setTimeout(live,Math.min(60000,2000*2**tries++))}}).catch(()=>{})}
-const hang=()=>{const s=ws;ws=null;clearInterval(beat);clearTimeout(wsT);s?.close()}
+ token().then(tk=>{if(ws||!ses)return;const s=ws=new WebSocket(API.replace('https','wss')+'/realtime/v1/websocket?apikey='+PUB+'&vsn=1.0.0');let ref=1;const jr={},tx=(topic,event,payload)=>{if(s.readyState!==1)return;const n=String(ref++);if(event==='phx_join')jr[topic]=n;s.send(JSON.stringify({topic,event,payload,ref:n,join_ref:jr[topic]||null}))},room=async()=>{if(ws!==s||!ses)return;try{tx(ROOM,'phx_join',{config:{private:true,broadcast:{self:false,ack:false},presence:{enabled:true,key:ses.id},postgres_changes:[]},access_token:await token()})}catch(e){}}
+  s.onopen=()=>{tx('realtime:pulse','phx_join',{config:{broadcast:{self:false},presence:{key:''},postgres_changes:[{event:'*',schema:'public',table:'pulse'}]},access_token:tk});room();let sent=tk
+   beat=setInterval(async()=>{tx('phoenix','heartbeat',{});try{const n=await token();if(n!==sent){sent=n;tx('realtime:pulse','access_token',{access_token:n});tx(ROOM,'access_token',{access_token:n})}}catch(e){}},25000)}
+  s.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch(x){return}if(m.topic===ROOM)return inRoom(m,tx,()=>setTimeout(room,10000));if(m.event==='postgres_changes')pullSoon();else if(m.event==='phx_reply'&&m.topic==='realtime:pulse'&&m.payload?.status==='ok'){tries=0}else if(m.event==='phx_error'||m.event==='phx_close')s.close(1000,'retry')}
+  s.onclose=()=>{clearInterval(beat);if(ws===s){ws=null;leftRoom()}if(ses&&!document.hidden)wsT=setTimeout(live,Math.min(60000,2000*2**tries++))}}).catch(()=>{})}
+const hang=()=>{const s=ws;ws=null;leftRoom();clearInterval(beat);clearTimeout(wsT);s?.close(1000,'away')}
 setInterval(()=>{if(ses&&!document.hidden)pull()},60000)
-document.addEventListener('visibilitychange',()=>{if(!ses)return;if(document.hidden){flush();hang()}else{pull();flush();live();paint()}})
+document.addEventListener('visibilitychange',()=>{if(!ses)return;if(document.hidden){hold(false);flush();hang()}else{pull();flush();live();paint()}})
 addEventListener('online',()=>{if(ses){flush();pull();hang();live()}});addEventListener('offline',()=>ses&&say('Offline'))
+
+/* ---------- the live room: who's here, and holding hands ---------- */
+const ROOM='realtime:duo';let say2=null,here=new Set(),holding=false,theirHold=0,holdT,ring,near=false,heldFor=0,heldT,riseT
+const hidden=()=>!!store.get('hide-dot'),hereNow=()=>here.size>0,theyHold=()=>Date.now()-theirHold<2600
+function track(){say2?.('presence',hidden()?{type:'presence',event:'untrack'}:{type:'presence',event:'track',payload:{here:true}})}
+function inRoom(m,tx,retry){const p=m.payload||{},mineK=ses?.id,refs=x=>Object.entries(x||{}).filter(([k])=>k!==mineK).flatMap(([,v])=>(v.metas||[]).map(q=>q.phx_ref))
+ if(m.event==='phx_reply'&&p.status==='ok'&&!say2){say2=(e,b)=>tx(ROOM,e,b);if(!hidden())track()}
+ else if(m.event==='phx_error'||m.event==='phx_close'||(m.event==='phx_reply'&&p.status==='error'&&!say2)){leftRoom();retry()}
+ else if(m.event==='presence_state'){here=new Set(refs(p));hands()}
+ else if(m.event==='presence_diff'){for(const x of refs(p.leaves))here.delete(x);for(const x of refs(p.joins))here.add(x);hands()}
+ else if(m.event==='broadcast'&&p.event==='hold'&&p.payload?.by===you?.user_id&&you){theirHold=p.payload.on?Date.now():0;clearTimeout(holdT);if(p.payload.on){holdT=setTimeout(hands,2700);if(holding&&!near)sendHold(true)}hands()}}
+function leftRoom(){say2=null;here.clear();theirHold=0;hands()}
+const sendHold=on=>say2?.('broadcast',{type:'broadcast',event:'hold',payload:{by:me?.user_id,on}})
+const rpc=f=>rest('/rest/v1/rpc/'+f,{method:'POST',body:'{}'})
+function hold(on){if(on===holding||(on&&(!me||!you||visiting())))return;holding=on;clearInterval(ring);sendHold(on)
+ if(on){const r=D.reaches[you.user_id];if(r&&!r.seen){r.seen=true;epoch++;rpc('reach_seen').catch(()=>{})}ring=setInterval(()=>sendHold(true),1000);hold.left=setTimeout(()=>{if(holding&&!near)rpc('reach').then(()=>{hold.out=true;hands()}).catch(()=>{})},1500)}
+ else{clearTimeout(hold.left);if(hold.out)setTimeout(()=>{hold.out=false;hands()},6000)}hands()}
+const when=t=>{const d=new Date(t),n=new Date(),hm=d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});return d.toDateString()===n.toDateString()?'today at '+hm:d.toLocaleDateString('en-GB',{day:'numeric',month:'long'})+' at '+hm}
+function hands(){const on=!!me&&!!you,they=on&&theyHold(),both=on&&holding&&they
+ if(both!==near){near=both;both?together():apart()}
+ $('dot').hidden=!on||!hereNow()||visiting();$('swap').setAttribute('aria-label',on?$('swap').textContent+(hereNow()?', here now':''):'')
+ if(!on||!who)return;const n=you.name,r=D.reaches[you.user_id]
+ $('hand').classList.toggle('on',holding);$('hand2').classList.toggle('on',they);$('hands').classList.toggle('calling',they&&!holding);$('hand').setAttribute('aria-label',`Press and hold to hold hands with ${n}`);$('hn').textContent=hereNow()?n+'’s here':''
+ $('hand').style.setProperty('--h',SIDE[me.side].splat);$('hand2').style.setProperty('--h',SIDE[you.side].splat)
+ const t=both?'You’re holding hands':they?`${n}’s holding out a hand. Press and hold yours!`:holding?(hold.out?`${n} will see that you held out your hand.`:'Holding out your hand…'):r&&!r.seen?`${n} held out a hand ${when(r.at)}. Press and hold to reach back.`:hold.out?`${n} will see that you held out your hand.`:hereNow()?`${n}’s here. Press and hold your hand.`:`Press and hold. If ${n} isn’t here, your hand will be waiting for them.`
+ if($('hs').textContent!==t)$('hs').textContent=t
+ const q=$('hands').getBoundingClientRect(),seen=tab==='day'&&!visiting()&&q.bottom>60&&q.top<innerHeight-120;$('reach').hidden=!they||holding||seen;$('reach').textContent=`${n}’s holding out a hand. Tap to go to it.`
+ if(both&&!heldFor)heldFor=Date.now()}
+function together(){$('held').hidden=false;$('held').className='';$('held').style.setProperty('--a',SIDE[me.side].splat);$('held').style.setProperty('--b',SIDE[you.side].splat);$('heldt').textContent=`You and ${you.name}`;heldFor=Date.now();clearTimeout(apart.t)
+ heldT=setTimeout(()=>{if(near)rpc('held_hands').catch(()=>{})},1000);clearInterval(riseT);if(calm())return;const one=()=>{if($('rise').childElementCount>44)return;const e=document.createElement('div'),z=22+Math.random()*46;e.innerHTML=`<svg viewBox="0 0 100 100" width="${z}" height="${z}"><path d="${HP}" fill="${SIDE[Math.random()<.5?'pink':'blue'].splat}"/></svg>`;e.style.left=Math.random()*100+'%';$('rise').append(e)
+  e.animate([{transform:'translateY(0) scale(.5)',opacity:0},{opacity:1,offset:.12},{transform:`translate(${(Math.random()-.5)*120}px,${-innerHeight-110}px) rotate(${(Math.random()-.5)*60}deg)`,opacity:.9}],{duration:2600+Math.random()*2200,easing:'ease-out',fill:'both'}).finished.then(()=>e.remove(),()=>e.remove())}
+ for(let i=0;i<10;i++)setTimeout(()=>near&&one(),i*40);riseT=setInterval(one,130)}
+function apart(){clearInterval(riseT);clearTimeout(heldT);heldFor=0;$('held').className='bye';clearTimeout(apart.t);apart.t=setTimeout(()=>{$('held').hidden=true;$('rise').replaceChildren()},1300)}
 
 /* ---------- who is who ---------- */
 function people(){const was=who?.user_id;me=D.members.find(x=>x.user_id===ses?.id)||null;you=D.members.find(x=>x.user_id!==ses?.id)||null;who=was&&you?.user_id===was?you:me}
@@ -93,13 +126,14 @@ function head(){const {m,d}=cur,one=tab==='day'||tab==='month',L=S().l.split(' '
  document.body.dataset.side=who.side;document.body.classList.toggle('visit',v);document.querySelector('meta[name=theme-color]').content=S().theme
  $('whose').textContent=who.name+'’s 2027';$('look').hidden=!v;$('look').textContent=`You’re looking at ${who.name}’s calendar`
  $('head').style.background=hd(one?m:1);$('icl').setAttribute('href',s+(one?L[m]:S().home));$('icr').setAttribute('href',s+(one?R[m]:tab==='year'?'star':'love'))
+ hands();if(v&&hereNow())$('look').textContent+=', and they’re here now'
  $('title').innerHTML=tab==='day'?(sp?use('love'):d)+' '+MON[m]:tab==='month'?MON[m]:tab==='year'?'The year':'Totals';$('title').setAttribute('aria-label',tab==='day'?d+' '+MON[m]:$('title').textContent)
  $('sub').textContent=tab==='day'?(sp?long(m,d):new Date(Y,m,d).toLocaleDateString('en-GB',{weekday:'long'}))+(t&&t.m===m&&t.d===d?', today':''):tab==='month'?'Tap a day to open it':tab==='year'?'Darker means a better mood':'Counted from '+(v?who.name+'’s':'your')+' days'
  $('spec').innerHTML=tab==='day'&&sp?esc(sp.title)+use(sp.icon==='cake'?'cake':'love'):''
  $('step').hidden=!one;$('now').textContent=tab==='day'?'Go to today':'This month';$('now').disabled=!t||(t.m===m&&(tab==='month'||t.d===d))
  $('prev').disabled=m===0&&(tab==='month'||d===1);$('next').disabled=m===11&&(tab==='month'||d===31)
  document.querySelectorAll('nav [data-t]').forEach(b=>b.dataset.t===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))
- $('swap').lastElementChild.textContent=v?'Mine':'My '+pet()
+ $('swap').querySelector('span').textContent=v?'Mine':'My '+pet()
  const fresh=(t,ok)=>Object.values(D[t][you?.user_id]||{}).filter(x=>ok(x)&&!x.seen&&!(tab==='day'&&x.date===iso(m,d))).map(x=>({date:x.date,song:t==='songs'}))
  const gl=you&&!v&&tab!=='month'?newCheers()[0]:null,n=you&&!v?[...fresh('love_notes',x=>x.body),...fresh('songs',x=>x.track_id)].sort((a,b)=>a.date<b.date?-1:1)[0]:null
  $('new').hidden=!n&&!gl;$('new').dataset.month='';if(!n&&gl){$('new').dataset.month=gl.g.month;$('new').textContent=`${cap(Pet())} cheered for your ${MON[gl.g.month-1]} goal. Tap to see.`}if(n){$('new').dataset.date=n.date;$('new').textContent=`New ${n.song?'song':'note'} from ${Pet()} on ${long(+n.date.slice(5,7)-1,+n.date.slice(8))}. Tap to open it.`}}
@@ -131,7 +165,7 @@ const HP='M50 84C18 62 8 46 14 30C20 14 41 14 50 32C59 14 80 14 86 30C92 46 82 6
 function pTot(){const n=names(),all=[...Array(12).keys()],col=S().col,R=S().r.split(' '),v=visiting()
  $('sum').innerHTML=col.map((c,i)=>`<div><i style="--c:${c}"></i><b>${all.reduce((s,m)=>s+count(m,i),0)}</b>${esc(n[i])}</div>`).join('')+`<div><i class="h"><svg viewBox="8 12 84 76"><path d="${HP}" fill="#e0313f"/></svg></i><b>${avg(moods())||'–'}</b>Mood</div>`
  $('tot').innerHTML=all.map(m=>`<button data-m="${m}" aria-label="Open ${MON[m]}"><h3 style="background:${hd(m)}">${MON[m]}${use(R[m])}</h3><div class="b"><div>${col.map((c,i)=>`<div class="r" style="--c:${c}"><i></i><b>${count(m,i)}</b></div>`).join('')}</div><div><div class="hb"><svg viewBox="6 10 88 80"><path d="${HP}" fill="#fff" stroke="#e0313f" stroke-width="4" stroke-linejoin="round"/><text x="50" y="57" text-anchor="middle" font-size="25" font-weight="700" fill="currentColor">${avg(moods(m))}</text></svg>Average mood</div>${goalLine(m)}<div class="s">Highlight<b>${esc(mon(m).high)}</b></div><div class="s">Month in a word<b>${esc(mon(m).word)}</b></div></div></div></button>`).join('')
- $('keep').hidden=v;if(v)return;$('keeph').textContent='Notes from '+Pet();const l=Object.values(D.love_notes[you?.user_id]||{}).filter(x=>x.body).sort((a,b)=>a.date<b.date?1:-1)
+ const hn=D.hands?.n||0;$('htot').hidden=!hn;$('htot').textContent=hn===1?'You’ve held hands once this year.':`You’ve held hands ${hn} times this year.`;$('keep').hidden=v;if(v)return;$('keeph').textContent='Notes from '+Pet();const l=Object.values(D.love_notes[you?.user_id]||{}).filter(x=>x.body).sort((a,b)=>a.date<b.date?1:-1)
  $('keepl').innerHTML=l.length?l.map(x=>`<button data-date="${esc(x.date)}"><b>${esc(long(+x.date.slice(5,7)-1,+x.date.slice(8)))}</b><span class="txt">${esc(x.body)}</span></button>`).join(''):'<p>They’ll collect here as they arrive.</p>'}
 function paint(){if(!me||!who){$('app').hidden=true;return}$('app').hidden=false;$('gate').hidden=true;head();for(const v of['day','month','year','totals'])$('v-'+v).hidden=v!==tab;({day:pDay,month:pMonth,year:pYear,totals:pTot})[tab]()}
 const go=(t,m,d)=>{document.activeElement?.blur?.();const was=now();if(t!==tab)scrollTo(0,0);tab=t;cur={m:m??cur.m,d:d??cur.d};cur.d=Math.min(cur.d,len(cur.m));if(now()!==was)resetSong();$('names').hidden=true;$('ren').textContent='Name the colours';$('ren').setAttribute('aria-expanded','false');paint()}
@@ -277,9 +311,13 @@ $('yr').onclick=$('tot').onclick=e=>{const b=e.target.closest('[data-m]');if(b)g
 $('new').onclick=()=>$('new').dataset.month?go('month',+$('new').dataset.month-1):goDate($('new').dataset.date);$('keepl').onclick=e=>{const b=e.target.closest('[data-date]');if(b)goDate(b.dataset.date)}
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);$('now').onclick=()=>{const t=today();if(t)go(tab,t.m,t.d)}
 document.querySelectorAll('nav [data-t]').forEach(b=>b.onclick=()=>go(b.dataset.t));$('swap').onclick=splash
+for(const [e,f] of[['pointerdown',e=>{if(e.button)return;try{$('hand').setPointerCapture(e.pointerId)}catch(x){}hold(true)}],['pointerup',()=>hold(false)],['pointercancel',()=>hold(false)],['lostpointercapture',()=>hold(false)],['contextmenu',e=>e.preventDefault()],['dragstart',e=>e.preventDefault()],['touchstart',e=>e.preventDefault()],['keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!e.repeat)hold(true)}}],['keyup',()=>hold(false)],['blur',()=>hold(false)]])$('hand').addEventListener(e,f,{passive:false})
+addEventListener('blur',()=>hold(false));addEventListener('scroll',()=>theyHold()&&hands(),{passive:true})
+$('reach').onclick=()=>{who=me;const t=today()||cur;go('day',t.m,t.d);$('hands').scrollIntoView({block:'center'});hands()}
 
 /* ---------- account: backups and signing out ---------- */
-$('acc').onclick=async()=>{const r=await ask('Account',[`Signed in as ${me.name}.`,'Everything syncs by itself. A backup is an extra copy of your own calendar.'],[['Save a backup','save'],['Bring in a backup','load'],['Sign out','out'],['Close','',1]])
+$('acc').onclick=async()=>{const r=await ask('Account',[`Signed in as ${me.name}.`,'Everything syncs by itself. A backup is an extra copy of your own calendar.'],[['Save a backup','save'],['Bring in a backup','load'],[hidden()?'Show when I’m here':'Hide when I’m here','dot'],['Sign out','out'],['Close','',1]])
+ if(r==='dot'){store.set('hide-dot',hidden()?null:1);track();msg(hidden()?`${you?.name||'They'} won’t see when you’re here on this device.`:`${you?.name||'They'} can see when you’re here.`)}
  if(r==='save')backup();if(r==='load')$('rf').click()
  if(r==='out'){await flush();if(Object.keys(Q).length&&await ask('Some changes haven’t synced','If you sign out now, they’ll be lost.',[['Stay signed in','no',1],['Sign out anyway','yes']])!=='yes')return
   const id=ses?.id;rest('/auth/v1/logout?scope=local',{method:'POST'}).catch(()=>{});for(const k of['data-','queue-','drafts-'])store.set(k+id,null);setTimeout(signedOut,50)}}
@@ -320,7 +358,7 @@ $('gf').onsubmit=async e=>{e.preventDefault();if($('gb').disabled)return;const u
   const r=await account({action:mode,username:u,password:p,email:$('email').value.trim(),code:$('code').value});if(r.error)return fail(r.error)
   $('pass').value='';$('code').value='';$('email').value='';if(r.code)await showCode(r.code);if(!r.session)return gate('login','You’re set up. Sign in with your new password.');keepSession(r.session);await start()
  }finally{$('gb').disabled=false}}
-function signedOut(){hang();clearTimeout(flushT);ses=null;me=you=who=null;resetSong();for(const i of['sc','tsc'])card($(i),null);D=blank();Q={};drafts={};store.set('session',null);if($('dlg').open)$('dlg').close();msg('');gate('user')}
+function signedOut(){hold(false);hang();clearTimeout(flushT);ses=null;me=you=who=null;resetSong();for(const i of['sc','tsc'])card($(i),null);D=blank();Q={};drafts={};store.set('session',null);if($('dlg').open)$('dlg').close();msg('');gate('user')}
 async function start(){D={...blank(),...store.get('data-'+ses.id)};Q=store.get('queue-'+ses.id)||{};drafts=store.get('drafts-'+ses.id)||{};people();tab='day';cur=today()||{m:0,d:1};$('gate').hidden=true
  if(me)paint();else{$('msg').hidden=true}say('Opening…');navigator.storage?.persist?.().catch(()=>{});await pull();if(ses&&!me){gate('user','Your calendar couldn’t be loaded. Check your internet and try again.')}flush();live()}
 const h=new URLSearchParams(location.hash.slice(1));if(location.hash)history.replaceState(null,'',location.pathname)
