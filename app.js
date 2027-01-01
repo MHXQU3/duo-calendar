@@ -14,7 +14,7 @@ const today=()=>{const t=new Date();return t.getFullYear()===Y?{m:t.getMonth(),d
 const store={get(k){try{return JSON.parse(localStorage.getItem('duo-'+k))}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem('duo-'+k):localStorage.setItem('duo-'+k,JSON.stringify(v));return true}catch(e){return false}}}
 
 /* ---------- state ---------- */
-const blank=()=>({members:[],days:{},months:{},settings:{},private_notes:{},love_notes:{},songs:{},special:{}})
+const blank=()=>({members:[],days:{},months:{},settings:{},private_notes:{},love_notes:{},songs:{},goals:{},special:{}})
 let ses=null,D=blank(),Q={},drafts={},me=null,you=null,who=null,tab='day',cur=today()||{m:0,d:1}
 const visiting=()=>who!==me&&!!me
 const row=(t,o,k)=>D[t][o]?.[k]||{},day=(m,d)=>row('days',who?.user_id,iso(m,d)),mon=m=>row('months',who?.user_id,m+1)
@@ -31,7 +31,7 @@ let refreshing=null
 async function token(force){if(!ses)throw Error('out');if(!force&&ses.expires_at-60>Date.now()/1000)return ses.access_token
  refreshing??=(async()=>{const work=async()=>{const saved=store.get('session');if(saved&&saved.refresh_token!==ses.refresh_token&&saved.id===ses.id){ses=saved;if(ses.expires_at-60>Date.now()/1000)return}
    const r=await raw('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:JSON.stringify({refresh_token:ses.refresh_token})})
-   if(r.ok)keepSession(await r.json());else if(r.status<500&&r.status!==429){signedOut();throw Error('out')}else throw Error('busy')}
+   if(r.ok){const s=await r.json();if(!s.access_token||!s.refresh_token)throw Error('busy');keepSession(s)}else if(r.status<500&&r.status!==429){signedOut();throw Error('out')}else throw Error('busy')}
   return navigator.locks?navigator.locks.request('duo-refresh',work):work()})().finally(()=>refreshing=null)
  await refreshing;return ses.access_token}
 async function rest(path,o={}){let r=await raw(path,{...o,headers:{...o.headers,Authorization:'Bearer '+await token()}})
@@ -40,9 +40,10 @@ async function rest(path,o={}){let r=await raw(path,{...o,headers:{...o.headers,
 
 /* ---------- saving: every change goes into a queue that empties when online ---------- */
 const keepLocal=()=>{const a=store.set('data-'+ses.id,D),b=store.set('queue-'+ses.id,Q);store.set('drafts-'+ses.id,drafts);return a&&b}
-const KEYS={days:['owner','date'],months:['owner','month'],settings:['owner'],private_notes:['owner','date'],love_notes:['author','date'],songs:['owner','date']}
+const KEYS={days:['owner','date'],months:['owner','month'],settings:['owner'],private_notes:['owner','date'],love_notes:['author','date'],songs:['owner','date'],goals:['id']}
 let flushT,flushing=false,epoch=0
-function put(table,k,patch){const [o,c]=KEYS[table],id=me.user_id
+function put(table,k,patch){const [o,c]=KEYS[table],id=table==='goals'?k:me.user_id
+ if(table==='goals'){const g=D.goals[k];patch={kind:g.kind,month:g.month,...patch}}
  if(c){(D[table][id]??={})[k]={...row(table,id,k),[o]:id,[c]:k,...patch}}else D[table][id]={...D[table][id],[o]:id,...patch}
  const q=table+'|'+(k??'');Q[q]={table,body:{...Q[q]?.body,[o]:id,...(c?{[c]:k}:{}),...patch}};epoch++
  if(!keepLocal())msg('This phone is out of space, so changes may not survive closing the app.',1)
@@ -55,10 +56,10 @@ async function flush(){if(flushing||!ses||!Object.keys(Q).length)return;flushing
  if(!left)say('Saved');else if(off){say(navigator.onLine?'Will retry':'Offline, will sync later');flushT=setTimeout(flush,15000)}else if(bad===left){say('Not saved');msg('One change couldn’t be saved. It’s still on this phone, and will be tried again.',1);flushT=setTimeout(flush,60000)}else flushT=setTimeout(flush,100)}
 let pulling=false,again=false
 async function pull(){if(!ses)return;if(pulling){again=true;return}pulling=true
- try{for(let tries=0;tries<4;tries++){again=false;const e0=epoch,T=['members','special_days','days','months','settings','private_notes','love_notes','songs'],R=await Promise.all(T.map(async t=>(await rest(`/rest/v1/${t}?select=*`)).json()))
+ try{for(let tries=0;tries<4;tries++){again=false;const e0=epoch,T=['members','special_days','days','months','settings','private_notes','love_notes','songs','goals'],R=await Promise.all(T.map(async t=>(await rest(`/rest/v1/${t}?select=*`)).json()))
    if(!ses)return;if(epoch!==e0){await new Promise(r=>setTimeout(r,900));continue}
    const n=blank();n.members=R[0];for(const s of R[1])n.special[s.date]=s;for(const t of T.slice(2))for(const x of R[T.indexOf(t)]){const [o,c]=KEYS[t];if(c)(n[t][x[o]]??={})[x[c]]=x;else n[t][x[o]]=x}
-   for(const q of Object.values(Q)){const [o,c]=KEYS[q.table],b=q.body;if(c)(n[q.table][b[o]]??={})[b[c]]={...n[q.table][b[o]]?.[b[c]],...b};else n[q.table][b[o]]={...n[q.table][b[o]],...b}}
+   for(const q of Object.values(Q)){const [o,c]=KEYS[q.table],b=q.body;if(c)(n[q.table][b[o]]??={})[b[c]]={...n[q.table][b[o]]?.[b[c]],...b};else n[q.table][b[o]]={...(n[q.table][b[o]]||(q.table==='goals'?D.goals[b.id]:null)),...b}}
    D=n;keepLocal();people();if(!Object.keys(Q).length)say('Synced');paint();if(!again)break}}
  catch(e){if(ses)say(navigator.onLine?'Can’t reach the calendar':'Offline');if(ses&&navigator.onLine&&!me)msg('Your calendar couldn’t be loaded. It’ll keep trying while this is open.',1)}
  finally{pulling=false}}
@@ -100,8 +101,8 @@ function head(){const {m,d}=cur,one=tab==='day'||tab==='month',L=S().l.split(' '
  document.querySelectorAll('nav [data-t]').forEach(b=>b.dataset.t===tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'))
  $('swap').lastElementChild.textContent=v?'Mine':'My '+pet()
  const fresh=(t,ok)=>Object.values(D[t][you?.user_id]||{}).filter(x=>ok(x)&&!x.seen&&!(tab==='day'&&x.date===iso(m,d))).map(x=>({date:x.date,song:t==='songs'}))
- const n=you&&!v?[...fresh('love_notes',x=>x.body),...fresh('songs',x=>x.track_id)].sort((a,b)=>a.date<b.date?-1:1)[0]:null
- $('new').hidden=!n;if(n){$('new').dataset.date=n.date;$('new').textContent=`New ${n.song?'song':'note'} from ${Pet()} on ${long(+n.date.slice(5,7)-1,+n.date.slice(8))}. Tap to open it.`}}
+ const gl=you&&!v&&tab!=='month'?newCheers()[0]:null,n=you&&!v?[...fresh('love_notes',x=>x.body),...fresh('songs',x=>x.track_id)].sort((a,b)=>a.date<b.date?-1:1)[0]:null
+ $('new').hidden=!n&&!gl;$('new').dataset.month='';if(!n&&gl){$('new').dataset.month=gl.g.month;$('new').textContent=`${cap(Pet())} cheered for your ${MON[gl.g.month-1]} goal. Tap to see.`}if(n){$('new').dataset.date=n.date;$('new').textContent=`New ${n.song?'song':'note'} from ${Pet()} on ${long(+n.date.slice(5,7)-1,+n.date.slice(8))}. Tap to open it.`}}
 function pDay(){const k=iso(cur.m,cur.d),x=day(cur.m,cur.d),n=names(),v=visiting(),col=S().col
  for(const b of $('moods').children){b.setAttribute('aria-pressed',x.mood===+b.textContent);b.disabled=v}
  $('didh').textContent=v?'What '+who.name+' did':'What I did';$('ren').hidden=v;if(v)$('names').hidden=true
@@ -123,13 +124,13 @@ function pMonth(){const m=cur.m,t=today(),col=S().col,nm=names();let h=WD.map(w=
  for(let i=0;i<n;i++){const d=i-off+1;if(d<1||d>len(m)){h+='<div class="d e"></div>';continue}
   const x=day(m,d),sp=special(m,d),on=col.map((_,j)=>x.c?.[j]?nm[j]:'').filter(Boolean)
   h+=`<button class="d${sp?' love':''}${x.mood?' is':''}${t&&t.m===m&&t.d===d?' today':''}" data-d="${d}" aria-label="${esc(d+' '+MON[m]+(sp?', '+sp.title:'')+(x.mood?', mood '+x.mood:'')+(on.length?', '+on.join(', '):''))}"><span class="t">${sp?use('love'):d}<span class="m">${+x.mood||''}</span></span>${songOn(me.user_id,iso(m,d))||songOn(theirs(),iso(m,d))?`<span class="mn">${NOTE}</span>`:''}<span class="dots">${col.map((c,j)=>`<i style="--c:${c}"${x.c?.[j]?' class="on"':''}></i>`).join('')}</span></button>`}
- $('cal').innerHTML=h;for(const k in F){fill($(F[k]),mon(m)[k]);$(F[k]).disabled=visiting()}$('mw').textContent=cap(Pet())+' can see everything on this page.';monthSongs()}
+ $('cal').innerHTML=h;for(const k in F){fill($(F[k]),mon(m)[k]);$(F[k]).disabled=visiting()}$('mw').textContent=cap(Pet())+' can see this page, except locked goals.';monthGoals();monthSongs()}
 function pYear(){const t=today(),R=S().r.split(' ');$('yr').innerHTML=MON.map((n,m)=>`<button data-m="${m}" aria-label="Open ${n}"><h3 style="background:${hd(m)}">${n}${use(R[m])}</h3><div class="grid">${'<span class="x"></span>'.repeat(first(m))}${Array.from({length:len(m)},(_,i)=>{const v=+day(m,i+1).mood;return special(m,i+1)?`<span class="x">${use('love')}</span>`:`<span${t&&t.m===m&&t.d===i+1?' class="now"':''}${v?` style="background:${S().shade(v)}"`:''}></span>`}).join('')}</div></button>`).join('')
  $('key').innerHTML='Mood 1'+[1,3,5,7,10].map(v=>`<i style="background:${S().shade(v)}"></i>`).join('')+'10';repeats()}
 const HP='M50 84C18 62 8 46 14 30C20 14 41 14 50 32C59 14 80 14 86 30C92 46 82 62 50 84Z'
 function pTot(){const n=names(),all=[...Array(12).keys()],col=S().col,R=S().r.split(' '),v=visiting()
  $('sum').innerHTML=col.map((c,i)=>`<div><i style="--c:${c}"></i><b>${all.reduce((s,m)=>s+count(m,i),0)}</b>${esc(n[i])}</div>`).join('')+`<div><i class="h"><svg viewBox="8 12 84 76"><path d="${HP}" fill="#e0313f"/></svg></i><b>${avg(moods())||'–'}</b>Mood</div>`
- $('tot').innerHTML=all.map(m=>`<button data-m="${m}" aria-label="Open ${MON[m]}"><h3 style="background:${hd(m)}">${MON[m]}${use(R[m])}</h3><div class="b"><div>${col.map((c,i)=>`<div class="r" style="--c:${c}"><i></i><b>${count(m,i)}</b></div>`).join('')}</div><div><div class="hb"><svg viewBox="6 10 88 80"><path d="${HP}" fill="#fff" stroke="#e0313f" stroke-width="4" stroke-linejoin="round"/><text x="50" y="57" text-anchor="middle" font-size="25" font-weight="700" fill="currentColor">${avg(moods(m))}</text></svg>Average mood</div><div class="s">Highlight<b>${esc(mon(m).high)}</b></div><div class="s">Month in a word<b>${esc(mon(m).word)}</b></div></div></div></button>`).join('')
+ $('tot').innerHTML=all.map(m=>`<button data-m="${m}" aria-label="Open ${MON[m]}"><h3 style="background:${hd(m)}">${MON[m]}${use(R[m])}</h3><div class="b"><div>${col.map((c,i)=>`<div class="r" style="--c:${c}"><i></i><b>${count(m,i)}</b></div>`).join('')}</div><div><div class="hb"><svg viewBox="6 10 88 80"><path d="${HP}" fill="#fff" stroke="#e0313f" stroke-width="4" stroke-linejoin="round"/><text x="50" y="57" text-anchor="middle" font-size="25" font-weight="700" fill="currentColor">${avg(moods(m))}</text></svg>Average mood</div>${goalLine(m)}<div class="s">Highlight<b>${esc(mon(m).high)}</b></div><div class="s">Month in a word<b>${esc(mon(m).word)}</b></div></div></div></button>`).join('')
  $('keep').hidden=v;if(v)return;$('keeph').textContent='Notes from '+Pet();const l=Object.values(D.love_notes[you?.user_id]||{}).filter(x=>x.body).sort((a,b)=>a.date<b.date?1:-1)
  $('keepl').innerHTML=l.length?l.map(x=>`<button data-date="${esc(x.date)}"><b>${esc(long(+x.date.slice(5,7)-1,+x.date.slice(8)))}</b><span class="txt">${esc(x.body)}</span></button>`).join(''):'<p>They’ll collect here as they arrive.</p>'}
 function paint(){if(!me||!who){$('app').hidden=true;return}$('app').hidden=false;$('gate').hidden=true;head();for(const v of['day','month','year','totals'])$('v-'+v).hidden=v!==tab;({day:pDay,month:pMonth,year:pYear,totals:pTot})[tab]()}
@@ -161,7 +162,7 @@ async function lookup(){const t=$('sl').value,n=++look;pick=null;if(!t.trim()){$
 function pSong(k,v){const s=songOn(theirs(),k),o=songOn(me.user_id,k),same=s&&o&&s.track_id===o.track_id
  $('ts').hidden=!s;card($('tsc'),s)
  if(s){$('tsh').innerHTML=`<span>${esc(same?'You both picked this song!':v?you.name+'’s song of the day':'Song from '+Pet())}</span><span class="mn">${NOTE}</span>`;$('sheart').setAttribute('aria-pressed',!!s.heart);$('sheart').innerHTML=use('love')+(s.heart?'You loved this':'Love this');if(!s.seen&&!document.hidden)react(k,undefined,'songs')}
- if(same&&!v&&!document.hidden){const seen=store.get('match-'+me.user_id)||[],g=k+o.track_id;if(!seen.includes(g)){store.set('match-'+me.user_id,[...seen,g]);setTimeout(bothSplash,350)}}
+ if(same&&!v&&!document.hidden){const seen=store.get('match-'+me.user_id)||[],g=k+o.track_id;if(!seen.includes(g)){store.set('match-'+me.user_id,[...seen,g]);setTimeout(()=>bothSplash(),350)}}
  if(v)return;const form=!o||editing;$('sw').textContent=cap(Pet())+' can see this';$('sf').hidden=!form;card($('sc'),form?null:o)
  $('sp').innerHTML=form&&pick?`<div class="tune"><span class="art">${art(pick)}</span><span><b>${esc($('st').value||'Your song')}</b></span></div>`:'';$('sx').hidden=!pick;$('l-st').hidden=!!pick?.title
  $('ssend').hidden=!form;$('ssend').disabled=!pick;$('sedit').hidden=$('sdel').hidden=form;$('scan').hidden=!(form&&o)
@@ -184,6 +185,48 @@ function repeats(){const g={};for(const s of allSongs().sort((a,b)=>a.date<b.dat
  $('reph').textContent=hot.length?'On repeat':'Top songs so far';$('repl').innerHTML=(show.length?show.map(s=>`<button class="tune" data-id="${esc(s.track_id)}"><span class="art">${art(s)}</span><span><b>${esc(sname(s))}</b><small>Picked ${s.n===1?'once':s.n===2?'twice':s.n+' times'} between you</small></span></button>`).join(''):'<p>Your most picked songs will show up here.</p>')+(show.length&&!hot.length?'<p class="wide">Songs picked 5 times or more will move into On repeat.</p>':'')}
 $('repl').onclick=async e=>{const b=e.target.closest('[data-id]');if(!b||!ID.test(b.dataset.id))return;const a=document.createElement('a');a.className='link';a.href='https://open.spotify.com/track/'+b.dataset.id;a.target='_blank';a.rel='noopener';a.textContent='Open in Spotify';await ask(b.querySelector('b').textContent,[player(b.dataset.id),a],[['Close','',1]]);$('db').replaceChildren()}
 
+/* ---------- goals ---------- */
+const CH={love:['❤️','Love'],firework:['🎆','Firework'],cheer:['🎉','Cheer'],clap:['👏','Clap']}
+const goals=(kind,m,o)=>Object.values(D.goals).filter(g=>!g.deleted&&g.text&&g.kind===kind&&g.month===m+1&&(kind==='ours'||g.owner===o)).sort((a,b)=>a.pos-b.pos||(a.id<b.id?-1:1))
+const tally=l=>`${l.filter(g=>g.done).length} of ${l.length} done`
+const goalLine=m=>{const a=goals('mine',m,who.user_id),b=goals('ours',m),t=[a.length&&`${a.filter(g=>g.done).length} of ${a.length}`,b.length&&`${b.filter(g=>g.done).length} of ${b.length} together`].filter(Boolean).join(', ');return t?`<div class="s">Goals done<b>${t}</b></div>`:''}
+const cheerSeen=()=>store.get('cheers-'+me.user_id)||[]
+const newCheers=()=>{const s=cheerSeen();return Object.values(D.goals).filter(g=>g.owner===me.user_id&&g.kind==='mine'&&!g.deleted).flatMap(g=>(g.cheers||[]).filter(c=>CH[c]&&!s.includes(g.id+c)).map(c=>({g,c})))}
+function addGoal(kind,text,m,x={}){const id=crypto.randomUUID(),l=goals(kind,m,me.user_id);D.goals[id]={id,owner:me.user_id,kind,month:m+1,text:'',done:false,locked:false,carried:false,deleted:false,cheers:[],pos:0};put('goals',id,{text,pos:(l.at(-1)?.pos||0)+1,...x})}
+function goalRow(g,v){const edit=g.kind==='ours'||!v,ch=g.kind==='mine'?(g.cheers||[]).filter(c=>CH[c]):[]
+ return`<li data-id="${esc(g.id)}" class="${g.done?'done':''}"><button class="tick" role="checkbox" aria-checked="${!!g.done}" aria-label="${esc(g.text)}"${edit?'':' disabled'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5 9-11" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div><${edit?'button class="gt"':'span class="gt"'}><span>${esc(g.text)}</span>${g.locked?'<svg class="lk" viewBox="0 0 24 24" role="img" aria-label="Private"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>':''}</${edit?'button':'span'}>${g.kind==='ours'&&g.done&&g.done_by?`<small>Ticked by ${g.done_by===me.user_id?'me':esc(you?.name||'')}</small>`:''}${g.kind==='mine'&&v?`<span class="ch">${Object.entries(CH).map(([k,[e,n]])=>`<button data-c="${k}" aria-pressed="${ch.includes(k)}" aria-label="${n}" title="${n}">${e}</button>`).join('')}</span>`:ch.length?`<small class="got">${ch.map(c=>CH[c][0]).join(' ')} from ${esc(Pet())}</small>`:''}</div></li>`}
+function monthGoals(){const v=visiting(),m=cur.m,t=today()
+ for(const k of['mine','ours']){const l=goals(k,m,who.user_id),edit=k==='ours'||!v
+  $('gh-'+k).textContent=k==='ours'?'Our goals':v?who.name+'’s goals':'My goals';$('gc-'+k).textContent=l.length?tally(l):'';$('gb-'+k).style.width=(l.length?l.filter(g=>g.done).length/l.length*100:0)+'%';$('gb-'+k).parentNode.hidden=!l.length
+  const s=l.map(g=>goalRow(g,v)).join('')||`<li class="none">${edit?k==='ours'?'Things to do together this month. You can both add and tick these.':'What would you like to do this month?':'No goals here yet.'}</li>`;if($('gl-'+k).dataset.s!==s){$('gl-'+k).dataset.s=s;$('gl-'+k).innerHTML=s}
+  $('gf-'+k).hidden=!edit;const old=edit&&t&&t.m===m&&m>0?goals(k,m-1,me.user_id).filter(g=>!g.done&&!g.carried):[];$('gv-'+k).hidden=!old.length;$('gv-'+k).textContent=`Bring over ${old.length} unfinished from ${MON[m-1]||''}?`}
+ if(!v&&!document.hidden){const n=newCheers().filter(x=>x.g.month===m+1);if(n.length){store.set('cheers-'+me.user_id,[...cheerSeen(),...n.map(x=>x.g.id+x.c)]);setTimeout(()=>{const e=$('gl-mine').querySelector(`[data-id="${CSS.escape(n[0].g.id)}"]`);e?.scrollIntoView({block:'center',behavior:calm()?'auto':'smooth'});setTimeout(()=>n.slice(0,4).forEach((x,i)=>setTimeout(()=>{const q=($('gl-mine').querySelector(`[data-id="${CSS.escape(x.g.id)}"]`)||$('g-mine')).getBoundingClientRect();shower(x.c,q.left+q.width/2,q.top+q.height/2)},i*450)),450)},300)}}}
+const calm=()=>matchMedia('(prefers-reduced-motion:reduce)').matches||!Element.prototype.animate
+// reactions: fireworks burst outwards, everything else floats up
+function shower(c,x,y){if(calm())return;const fw=c==='firework',n=fw?26:14,box=document.createElement('div');box.className='fx';$('paint').before(box)
+ for(let i=0;i<n;i++){const e=document.createElement('span');let to;if(fw){e.className='spark';e.style.background=['#ee7fb3','#4f93e0','#fbca4a','#8ed0a8'][i%4];const a=Math.PI*2*i/n,q=70+Math.random()*70;to=`translate(${Math.cos(a)*q}px,${Math.sin(a)*q}px) scale(.3)`}else{e.textContent=CH[c][0];to=`translate(${(Math.random()-.5)*200}px,${-90-Math.random()*190}px) rotate(${(Math.random()-.5)*70}deg) scale(${.8+Math.random()*.8})`}
+  e.style.left=x+'px';e.style.top=y+'px';box.append(e);e.animate([{transform:'translate(0,0) scale(.3)',opacity:1},{transform:to,opacity:1,offset:.65},{transform:to,opacity:0}],{duration:fw?850:1200+Math.random()*400,delay:fw?0:Math.random()*200,easing:'cubic-bezier(.15,.7,.3,1)',fill:'both'})}
+ if(fw){const e=document.createElement('span');e.textContent='🎆';e.style.left=x+'px';e.style.top=y+'px';box.append(e);e.animate([{transform:'scale(.2)',opacity:1},{transform:'scale(2.4)',opacity:0}],{duration:800,fill:'both'})}
+ setTimeout(()=>box.remove(),1900)}
+// a small splat of paint when a goal is ticked
+function splat(x,y,side){if(calm())return;const box=document.createElement('div');box.className='fx';box.innerHTML=drop(`<path d="${blob()}" fill="${SIDE[side].splat}"/>`,x,y);$('paint').before(box);const s=box.firstChild;s.animate([{transform:'scale(0)',opacity:.95},{transform:'scale(.42) rotate(20deg)',opacity:.95,offset:.5},{transform:'scale(.42) rotate(20deg)',opacity:0}],{duration:620,easing:'ease-out',fill:'both'}).finished.then(()=>box.remove(),()=>box.remove())}
+for(const k of['mine','ours']){
+ $('gf-'+k).onsubmit=e=>{e.preventDefault();const t=$('gi-'+k).value.trim();if(!t||!me||(k==='mine'&&visiting()))return;addGoal(k,t,cur.m);$('gi-'+k).value='';monthGoals()}
+ $('gv-'+k).onclick=async()=>{const m=cur.m,l=goals(k,m-1,me.user_id).filter(g=>!g.done&&!g.carried),a=await ask('Bring these over?',l.map(g=>'• '+g.text),[['Leave them','no'],['Bring over','yes',1]]);if(!a||!me)return;for(const g of l){if(!D.goals[g.id]||D.goals[g.id].carried)continue;if(a==='yes')addGoal(k,g.text,m,{locked:!!g.locked});put('goals',g.id,{carried:true})}monthGoals()}
+ $('gl-'+k).onclick=async e=>{const li=e.target.closest('[data-id]'),b=e.target.closest('button');if(!li||!b||!me)return;const id=li.dataset.id,g=D.goals[id],v=visiting();if(!g)return
+  if(b.dataset.c){if(!v||k!=='mine')return;const c=b.dataset.c,was=g.cheers||[],on=!was.includes(c),to=on?[...was,c]:was.filter(x=>x!==c);D.goals[id]={...g,cheers:to};epoch++;const q=b.getBoundingClientRect();if(on)shower(c,q.left+q.width/2,q.top);monthGoals()
+   try{await rest('/rest/v1/rpc/cheer_goal',{method:'POST',body:JSON.stringify({p_id:id,p_cheers:to})});epoch++}catch(x){if(D.goals[id])D.goals[id].cheers=was;msg('That didn’t send. Try again when you’re online.');if(me&&tab==='month')monthGoals()}return}
+  if(k==='mine'&&v)return
+  if(b.classList.contains('tick')){const q=b.getBoundingClientRect(),d=!g.done;put('goals',id,{done:d});D.goals[id].done_by=d?me.user_id:null;if(d){const l=goals(k,cur.m,me.user_id);if(l.length>1&&l.every(x=>x.done))bothSplash(k==='ours'?['pink','blue']:[mine(),mine()]);else splat(q.left+q.width/2,q.top+q.height/2,mine())}return monthGoals()}
+  editGoal(id)}}
+async function editGoal(id){const g=D.goals[id],i=document.createElement('input');i.maxLength=200;i.value=g.text;i.setAttribute('aria-label','Goal');const parts=[i];let lock;i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('dr').querySelector('.main').click()}}
+ if(g.kind==='mine'){const l=document.createElement('label');l.className='chk';lock=document.createElement('input');lock.type='checkbox';lock.checked=!!g.locked;l.append(lock,` Keep this private from ${Pet()}`);parts.push(l)}
+ const r=await ask('Edit goal',parts,[['Move up','up'],['Move down','down'],['Delete','del'],['Save','save',1]]);if(!r||!me||!D.goals[id])return
+ if(r==='del')put('goals',id,{text:'',deleted:true})
+ else if(r==='save'){const t=i.value.trim(),p={};if(t&&t!==g.text)p.text=t;if(lock&&lock.checked!==!!g.locked)p.locked=lock.checked;if(Object.keys(p).length)put('goals',id,p)}
+ else{const l=goals(g.kind,g.month-1,me.user_id),n=l.findIndex(x=>x.id===id),o=l[n+(r==='up'?-1:1)];if(o){const a=g.pos,b=o.pos===a?a+(r==='up'?-.5:.5):o.pos;put('goals',id,{pos:b});put('goals',o.id,{pos:a})}}
+ monthGoals()}
+
 /* ---------- paint splash ---------- */
 let splashing=false
 // a blob with wobbly arms
@@ -191,8 +234,8 @@ function blob(){const N=11,pts=Array.from({length:N*2},(_,i)=>{const a=Math.PI*i
  return'M'+t(mid(pts.at(-1),pts[0]))+pts.map((q,i)=>`Q${t(q)} ${t(mid(q,pts[(i+1)%pts.length]))}`).join('')+'Z'}
 const drop=(b,x,y)=>`<svg viewBox="-100 -100 200 200" style="left:${x}px;top:${y}px">${b}</svg>`
 // both picked the same song on the same day: one pink and one blue splat
-function bothSplash(){if(splashing||matchMedia('(prefers-reduced-motion:reduce)').matches||!Element.prototype.animate)return;splashing=true;const W=innerWidth,H=innerHeight,k=Math.min(W,H)/210,at=[[W*.3,H*.38,'pink'],[W*.7,H*.55,'blue']]
- $('paint').innerHTML=at.map(([x,y,s])=>drop(`<path d="${blob()}" fill="${SIDE[s].splat}"/>`,x,y)).join('')+Array.from({length:12},(_,i)=>drop(`<circle r="${8+Math.random()*16}" fill="${SIDE[i%2?'pink':'blue'].splat}"/>`,Math.random()*W,Math.random()*H)).join('')
+function bothSplash(s=['pink','blue']){if(splashing||matchMedia('(prefers-reduced-motion:reduce)').matches||!Element.prototype.animate)return;splashing=true;const W=innerWidth,H=innerHeight,k=Math.min(W,H)/210,at=[[W*.3,H*.38,s[0]],[W*.7,H*.55,s[1]]]
+ $('paint').innerHTML=at.map(([x,y,s])=>drop(`<path d="${blob()}" fill="${SIDE[s].splat}"/>`,x,y)).join('')+Array.from({length:12},(_,i)=>drop(`<circle r="${8+Math.random()*16}" fill="${SIDE[s[i%2]].splat}"/>`,Math.random()*W,Math.random()*H)).join('')
  Promise.all([...$('paint').children].map((e,i)=>e.animate([{transform:'scale(0)'},{transform:`scale(${i<2?k*1.12:1.1})`,offset:.6},{transform:`scale(${i<2?k:1})`}],{duration:480,delay:i<2?i*160:200+Math.random()*250,easing:'ease-out',fill:'both'}).finished)).then(()=>$('paint').animate([{opacity:1},{opacity:0}],{duration:650,delay:350}).finished).catch(()=>{}).finally(()=>{$('paint').innerHTML='';splashing=false})}
 function splash(){if(splashing)return;if(!you&&!visiting())return ask('Not here yet',`${cap(Pet())} hasn’t set up their side yet. Once they do, their calendar opens here.`,[['Okay']])
  const to=visiting()?me:you,go2=()=>{document.activeElement?.blur?.();who=to;scrollTo(0,0);$('names').hidden=true;paint()}
@@ -231,7 +274,7 @@ $('heart').onclick=()=>{const k=now();if(!you)return;react(k,!row('love_notes',y
 for(const k in F)$(F[k]).oninput=e=>can()&&put('months',cur.m+1,{[k]:e.target.value})
 $('cal').onclick=e=>{const b=e.target.closest('[data-d]');if(b)go('day',cur.m,+b.dataset.d)}
 $('yr').onclick=$('tot').onclick=e=>{const b=e.target.closest('[data-m]');if(b)go('month',+b.dataset.m)}
-$('new').onclick=()=>goDate($('new').dataset.date);$('keepl').onclick=e=>{const b=e.target.closest('[data-date]');if(b)goDate(b.dataset.date)}
+$('new').onclick=()=>$('new').dataset.month?go('month',+$('new').dataset.month-1):goDate($('new').dataset.date);$('keepl').onclick=e=>{const b=e.target.closest('[data-date]');if(b)goDate(b.dataset.date)}
 $('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);$('now').onclick=()=>{const t=today();if(t)go(tab,t.m,t.d)}
 document.querySelectorAll('nav [data-t]').forEach(b=>b.onclick=()=>go(b.dataset.t));$('swap').onclick=splash
 
@@ -240,7 +283,7 @@ $('acc').onclick=async()=>{const r=await ask('Account',[`Signed in as ${me.name}
  if(r==='save')backup();if(r==='load')$('rf').click()
  if(r==='out'){await flush();if(Object.keys(Q).length&&await ask('Some changes haven’t synced','If you sign out now, they’ll be lost.',[['Stay signed in','no',1],['Sign out anyway','yes']])!=='yes')return
   const id=ses?.id;rest('/auth/v1/logout?scope=local',{method:'POST'}).catch(()=>{});for(const k of['data-','queue-','drafts-'])store.set(k+id,null);setTimeout(signedOut,50)}}
-async function backup(){const t=new Date(),id=me.user_id,f=new File([JSON.stringify({app:'duo-2027',days:D.days[id]||{},months:D.months[id]||{},names:D.settings[id]?.names,private_notes:D.private_notes[id]||{},love_notes:D.love_notes[id]||{},songs:D.songs[id]||{}})],`our-2027-backup-${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}.json`,{type:'application/json'})
+async function backup(){const t=new Date(),id=me.user_id,f=new File([JSON.stringify({app:'duo-2027',days:D.days[id]||{},months:D.months[id]||{},names:D.settings[id]?.names,private_notes:D.private_notes[id]||{},love_notes:D.love_notes[id]||{},songs:D.songs[id]||{},goals:Object.values(D.goals).filter(g=>!g.deleted&&g.text&&(g.owner===id||g.kind==='ours')).map(({kind,month,text,done,pos,locked})=>({kind,month,text,done,pos,locked}))})],`our-2027-backup-${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())}.json`,{type:'application/json'})
  if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return msg('Backup shared.')}catch(e){if(e.name==='AbortError')return}}
  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);msg('Backup saved to your downloads.')}
 const text=(v,n)=>typeof v==='string'&&v.trim()?v.slice(0,n):null
@@ -251,6 +294,7 @@ function bringIn(j){const out={days:{},months:{},private_notes:{},songs:{}};let 
  if(j?.app==='menna-2027'&&j.data){nm=j.data.settings?.names;for(let m=0;m<12;m++){const a=j.data[`${Y}-${pad(m+1)}`];if(!a)continue;addMonth(m+1,a);for(let d=1;d<=len(m);d++){const x=a.days?.[d];if(x)addDay(iso(m,d),x.m,x.c,x.n)}}}
  else if(j?.app==='duo-2027'){nm=j.names;for(let m=0;m<12;m++){addMonth(m+1,j.months?.[m+1]);for(let d=1;d<=len(m);d++){const k=iso(m,d),x=j.days?.[k];addDay(k,x?.mood,x?.c,j.private_notes?.[k]?.body,x?.my_day);const s=j.songs?.[k];if(ID.test(s?.track_id||'')&&!songOn(me.user_id,k))out.songs[k]={track_id:s.track_id,title:text(s.title,200),cover:okCover(s.cover),msg:text(s.msg,200)}}}}else return -1
  const id=me.user_id;let n=0;for(const t in out)for(const k in out[t]){const key=t==='months'?+k:k,had=row(t,id,key),add={};for(const f in out[t][k])if(had[f]==null||had[f]===''||(f==='c'&&!had.c.some(Boolean)))add[f]=out[t][k][f];if(Object.keys(add).length){put(t,key,add);n++}}
+ if(j.app==='duo-2027'&&Array.isArray(j.goals))for(const g of j.goals.slice(0,500)){const k=g?.kind==='ours'?'ours':'mine',t=text(g?.text,200);if(!t||!Number.isInteger(g.month)||g.month<1||g.month>12||goals(k,g.month-1,id).some(x=>x.text===t))continue;addGoal(k,t,g.month-1,{done:!!g.done,locked:k==='mine'&&!!g.locked});n++}
  if(Array.isArray(nm)&&nm.some(x=>text(x,24))&&!D.settings[id]?.names?.some(x=>x)){put('settings',null,{names:[0,1,2,3,4].map(i=>text(nm[i],24)||'')});n++}return n}
 $('rf').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!me)return;let j;try{j=JSON.parse(await f.text())}catch(x){}
  if(j?.app!=='menna-2027'&&j?.app!=='duo-2027')return ask('That file isn’t a backup','Choose the file ending in .json that the calendar saved for you.',[['Okay','',1]])
